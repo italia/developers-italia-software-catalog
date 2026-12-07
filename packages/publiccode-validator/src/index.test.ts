@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { catalogProblems, repoOf, validatePubliccode } from "./index.ts";
+import { catalogProblems, parsePubliccodeYaml, repoOf, validatePubliccode } from "./index.ts";
 
 describe("repoOf", () => {
   test.each([
@@ -58,5 +58,30 @@ describe("validatePubliccode", () => {
     const r = validatePubliccode("name: [unclosed");
     expect(r.valid).toBe(false);
     expect(r.data).toBeNull();
+  });
+});
+
+describe("parsePubliccodeYaml", () => {
+  test("numeri come testo, come il decoder del parser Go", () => {
+    const doc = parsePubliccodeYaml(
+      "publiccodeYmlVersion: \"0\"\nsoftwareVersion: 1.10\nphone: +390612345\nlocalisationReady: true\nlist: [1.50, \"2\"]\n",
+    );
+    expect(doc).toEqual({ publiccodeYmlVersion: "0", softwareVersion: "1.10", phone: "+390612345", localisationReady: true, list: ["1.50", "2"] });
+  });
+
+  test("publiccodeYmlVersion senza virgolette resta un numero (il parser dà wrong type)", () => {
+    expect(parsePubliccodeYaml("publiccodeYmlVersion: 0.7\n")).toEqual({ publiccodeYmlVersion: 0.7 });
+    expect(validatePubliccode("publiccodeYmlVersion: 0.7\n").problems).toEqual([
+      { key: "publiccodeYmlVersion", message: "wrong type for this field", level: "error" },
+    ]);
+  });
+
+  test("genericName di 36 cifre è troppo lungo anche se sembra un numero", () => {
+    const yaml = "publiccodeYmlVersion: \"0\"\ndescription:\n  en:\n    genericName: 012345678901234567890123456789012345\n";
+    expect(validatePubliccode(yaml).problems.map((p) => p.key)).toContain("description.en.genericName");
+  });
+
+  test("YAML illeggibile", () => {
+    expect(() => parsePubliccodeYaml("name: [aperta")).toThrow();
   });
 });

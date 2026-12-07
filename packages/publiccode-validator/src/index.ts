@@ -7,7 +7,7 @@
 // - il formato dei problemi per i log dell'API e la dashboard.
 // I controlli di rete (URL raggiungibili, esistenza del logo…) non sono ancora implementati.
 import { validate } from "publiccode-schema/validator";
-import { parse } from "yaml";
+import { parseDocument, visit } from "yaml";
 import { repoOf, sameRepo } from "./repo.ts";
 
 export { repoOf, sameRepo } from "./repo.ts";
@@ -36,11 +36,31 @@ export interface CatalogContext {
   isMainPublisher?: boolean;
 }
 
+/**
+ * Legge un publiccode.yml come il decoder YAML del parser Go: uno scalare numerico in un
+ * campo stringa vale il suo testo (`softwareVersion: 1.10` è "1.10", non 1.1;
+ * `genericName: 0123…` resta com'è). Fa eccezione `publiccodeYmlVersion` di primo livello,
+ * che il parser vuole come stringa YAML (`0.7` senza virgolette è "wrong type").
+ * Lancia l'errore del YAML illeggibile, come `parse()`.
+ */
+export function parsePubliccodeYaml(yaml: string): unknown {
+  const doc = parseDocument(yaml);
+  if (doc.errors.length > 0) throw doc.errors[0];
+
+  const version = doc.get("publiccodeYmlVersion", true);
+  visit(doc, {
+    Scalar(_, node) {
+      if (node !== version && typeof node.value === "number" && node.source !== undefined) node.value = node.source;
+    },
+  });
+  return doc.toJS();
+}
+
 /** Regole dello standard (senza rete). */
 export function validatePubliccode(yaml: string): ValidationResult {
   let doc: unknown;
   try {
-    doc = parse(yaml);
+    doc = parsePubliccodeYaml(yaml);
   } catch (e) {
     return { valid: false, data: null, problems: [{ key: "", message: `YAML non valido: ${(e as Error).message}`, level: "error" }] };
   }

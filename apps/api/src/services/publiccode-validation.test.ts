@@ -35,9 +35,13 @@ describe("validazione per versione", () => {
   test("regole del parser e versioni selezionabili", async () => {
     const r = await validatePubliccode(old, {});
     expect(r).toMatchObject({ readable: true, valid: true, schema: "v0", declaredVersion: "0.2", checkedVersion: "0.2.0" });
-    expect(r.versions[0]).toEqual({ version: "0.8.0", supportedByParser: false });
-    expect(r).toMatchObject({ latestSupported: "0.8.0", parserLatest: "0.7.0" });
-    expect(r.versions.find((v) => v.version === "0.7.0")?.supportedByParser).toBe(true);
+    expect(r.versions[0]).toEqual({ version: "0.8.0", supportedByParser: true });
+    expect(r).toMatchObject({ latestSupported: "0.8.0", parserLatest: "0.8.0" });
+    expect(r.versions.every((v) => v.supportedByParser)).toBe(true);
+    // Come libpubliccode: i file precedenti alla 0.8 ricevono l'avviso sulla versione
+    expect(r.warnings.find((w) => w.key === "publiccodeYmlVersion")?.description).toBe(
+      "v0.2 is not the latest version, use '0'. Parsing this file as v0.8.",
+    );
   });
 
   test("strict sulla versione dichiarata: organisation non esiste nella 0.2", async () => {

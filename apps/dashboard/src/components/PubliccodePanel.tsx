@@ -208,7 +208,7 @@ export function PubliccodePanel({ softwareId, yaml }: { softwareId: string; yaml
               .map((o) => (
                 <option key={o.version} value={o.version}>
                   {o.version}
-                  {o.version === v.parserLatest ? " (ultima accettata dal parser Go e dall'editor)" : ""}
+                  {o.version === v.parserLatest ? " (ultima accettata dal parser Go)" : ""}
                 </option>
               ))}
           </select>
@@ -257,8 +257,8 @@ export function PubliccodePanel({ softwareId, yaml }: { softwareId: string; yaml
           </div>
           {v && !v.versions.find((o) => o.version === upgraded.to)?.supportedByParser && (
             <p role="note" className="ita-alert ita-alert-warning text-sm">
-              La {upgraded.to} è valida per il catalogo, ma il parser Go e l'editor publiccode.yml accettano fino alla{" "}
-              {v.parserLatest}: per un file che deve passare anche da loro, aggiorna alla {v.parserLatest}.
+              La {upgraded.to} è valida per il catalogo, ma il parser Go (libpubliccode) accetta fino alla {v.parserLatest}: per
+              un file che deve passare anche da lì, aggiorna alla {v.parserLatest}.
             </p>
           )}
           <p className="text-sm text-base-content/70">

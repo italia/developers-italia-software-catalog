@@ -18,11 +18,13 @@ import {
   upgrade,
 } from "publiccode-schema";
 import { validateVersion } from "publiccode-schema/validator";
+import { parsePubliccodeYaml } from "@sw-catalog/publiccode-validator";
 import { parse, stringify } from "yaml";
 import { HttpError } from "../lib/problem.ts";
 
 // Validazione di un publiccode.yml contro una versione dello standard e aggiornamento
-// all'ultima versione, per la scheda del software in dashboard (publiccode-schema 0.2).
+// all'ultima versione, per la scheda del software in dashboard (publiccode-schema 0.3, con le
+// regole di libpubliccode 5.5: la 0.8 è l'ultima versione e il parser Go la accetta).
 
 const IT = locales("it");
 
@@ -58,9 +60,13 @@ const VERSIONS: PubliccodeVersionOptionDto[] = [...SCHEMA_VERSIONS].reverse().ma
 
 export const isSchemaVersion = (v: string) => (SCHEMA_VERSIONS as readonly string[]).includes(v);
 
-function load(yml: string): { data: unknown } | { error: string } {
+/**
+ * Per validare si legge il YAML come il parser Go (numeri come testo); per aggiornare il
+ * file con `parse()`, così i numeri restano numeri nel YAML riscritto.
+ */
+function load(yml: string, read: (yml: string) => unknown = parse): { data: unknown } | { error: string } {
   try {
-    const data = parse(yml);
+    const data = read(yml);
     if (!data || typeof data !== "object" || Array.isArray(data)) return { error: "il file non è un oggetto YAML" };
     return { data };
   } catch (e) {
@@ -72,7 +78,7 @@ export async function validatePubliccode(
   yml: string,
   options: { version?: string; strict?: boolean },
 ): Promise<PubliccodeValidationDto> {
-  const loaded = load(yml);
+  const loaded = load(yml, parsePubliccodeYaml);
   const base = { versions: VERSIONS, latestSupported: LATEST_SUPPORTED, parserLatest: PARSER_LATEST };
   if ("error" in loaded) {
     return {

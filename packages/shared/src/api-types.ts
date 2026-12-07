@@ -302,7 +302,7 @@ export interface PubliccodeValidationDto {
   versions: PubliccodeVersionOptionDto[];
   /** Ultima versione dello standard che la libreria valida e a cui aggiorna (0.8.0) */
   latestSupported: string;
-  /** Ultima versione accettata dal parser Go e dall'editor (0.7.0) */
+  /** Ultima versione accettata dal parser Go, libpubliccode (0.8.0, come latestSupported) */
   parserLatest: string;
 }
 
