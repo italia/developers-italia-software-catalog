@@ -484,13 +484,18 @@ Obiettivo: un server [MCP](https://modelcontextprotocol.io) che permetta a un as
 1. [ ] **Indexer in produzione** (Fase 2), contro l'API Go. A quel punto developers.italia.it non serve più al catalogo
 2. [ ] **API TS in modalità shadow** su una copia del DB di produzione; i test di contratto v1 passano su entrambe le API
 3. [ ] **Passaggio dell'API**: `api.developers.italia.it/v1` punta alla v1 TS sullo stesso DB, la `/v2` è attiva in parallelo; l'API Go resta pronta per il rollback
-4. [ ] **Crawler TS** (client v2) al posto del Go, dopo il confronto in `--dry-run`
-5. [ ] **Sync IndicePA** in produzione; dismissione di `ipa-to-elasticsearch` e dell'indice `indicepa_pec` appena l'onboarding non li usa più
-6. [ ] **Onboarding nella dashboard**: ultima esecuzione dello script di migrazione, redirect da `onboarding.developers.italia.it`, dismissione di onboarding-italia e del suo database (dopo un backup)
-7. [ ] **Form terze parti e intercettazione delle issue** attivi; import iniziale delle issue aperte
-8. [ ] **Pagine PA e redirect** nel catalogo; poi archiviazione di developers.italia.it, coordinata con il nuovo sito (e con la decisione D13 sui dati community)
-9. [ ] **Deprecazione della v1** (D14) quando tutti i client noti sono passati alla v2
-10. [ ] Comunicazione ai consumer dell'API: `publiccode-issueopener` e chi è iscritto ai webhook (con l'upstream `publiccodeyml/*` nessun coordinamento, D10)
+4. [ ] **Report delle differenze tra il catalogo nuovo e quello online**, dopo un giro completo di crawler e indexer in locale e prima del passaggio al crawler TS. Lo scopo è sapere quali software o amministrazioni mancano da una parte o hanno risultati diversi, separando le differenze attese (le modifiche fatte di proposito) da quelle da capire. Uno script ripetibile (es. `bun run compare:prod`) che scrive un report in Markdown e in JSON:
+   - **Database**: produzione letta dall'API pubblica v1 (`api.developers.italia.it/v1`: `/software?all=true`, `/publishers`, sola lettura), locale dall'API v2 o dal DB. Gli ID sono gli stessi (`db:import` li conserva); i software creati dal crawler TS si abbinano per URL normalizzato e alias. Per ogni software: presente solo da una parte, `active` diverso, publisher diverso, URL e alias diversi, contenuto del `publiccode_yml` diverso. Il confronto del contenuto va fatto sul YAML letto e normalizzato, perché la produzione salva il YAML riscritto dal parser Go e il crawler TS il file originale (D16). Per i publisher: mancanti, `active`, `alternativeId`, code hosting diversi
+   - **OpenSearch**: produzione sull'alias pubblico `developers_italia_it` di `opensearch.developers.italia.it` (si legge senza credenziali, con scroll; verificato il 7 dicembre: 1008 documenti), locale sull'alias dell'indexer. Documenti `software` (per `slug`) e `administration` (per `it-riuso-codiceIPA`): mancanti da una parte e campi diversi (nome, categorie, ambiti, stato di sviluppo, logo e screenshot assoluti, amministrazione). Le pagine del vecchio sito, che nell'indice nuovo non ci sono più (B7), restano fuori dal confronto
+   - **Differenze attese**, contate a parte con il loro motivo: prefisso `urn:x-italian-pa:` di `organisation.uri` (il Go attuale senza cataloghi vuole il codice IPA da solo), YAML originale invece di quello normalizzato, regole della 0.8 di libpubliccode, campi nuovi dei documenti (`publisherId`, `publisher`, `name`, `aliases`, `vitalityScore`), disattivazioni manuali
+   - per ogni differenza da capire, un link al software nell'API o nella dashboard e il log del crawler
+5. [ ] **Crawler TS** (client v2) al posto del Go, dopo il confronto in `--dry-run` e il report qui sopra
+6. [ ] **Sync IndicePA** in produzione; dismissione di `ipa-to-elasticsearch` e dell'indice `indicepa_pec` appena l'onboarding non li usa più
+7. [ ] **Onboarding nella dashboard**: ultima esecuzione dello script di migrazione, redirect da `onboarding.developers.italia.it`, dismissione di onboarding-italia e del suo database (dopo un backup)
+8. [ ] **Form terze parti e intercettazione delle issue** attivi; import iniziale delle issue aperte
+9. [ ] **Pagine PA e redirect** nel catalogo; poi archiviazione di developers.italia.it, coordinata con il nuovo sito (e con la decisione D13 sui dati community)
+10. [ ] **Deprecazione della v1** (D14) quando tutti i client noti sono passati alla v2
+11. [ ] Comunicazione ai consumer dell'API: `publiccode-issueopener` e chi è iscritto ai webhook (con l'upstream `publiccodeyml/*` nessun coordinamento, D10)
 
 ---
 
