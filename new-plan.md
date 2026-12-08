@@ -21,7 +21,7 @@ Sostituire i progetti attuali con un monorepo che sia un'**infrastruttura comple
 | Action notturna di `developers.italia.it` (Jekyll, in deprecazione) | `apps/indexer` + GitHub Action notturna nel monorepo |
 | `developers.italia.it-data`: import IndicePA → `indicepa_pec` | Sync IndicePA → Postgres (`ipa_entities`) dentro il monorepo |
 | `developers.italia.it-data`: dati community GitHub + `_data/*.yml` del vecchio sito | Da decidere (**D13**): codice versionato, DB + dashboard, oppure fuori dal perimetro |
-| `catalogo-software` | `apps/catalog-website`: stesso progetto, con in più le pagine PA |
+| `catalogo-software` | `apps/catalog-website`: stesso progetto, con in più le pagine PA e una **home in stile store** (software e publisher in evidenza per categoria, più recenti, più adottati) separata dalla **pagina di ricerca**, con filtri semplificati e senza la colonna laterale dei filtri |
 | `onboarding-italia` (Next.js) | `apps/dashboard`: area pubblica di onboarding |
 | Issue template GitHub `add_new_software` | `apps/dashboard`: form pubblico **e** issue GitHub intercettate e censite nella stessa coda di richieste |
 | (nessuno strumento di amministrazione) | `apps/dashboard`: area riservata con CRUD di software, amministrazioni e cataloghi |
@@ -355,10 +355,28 @@ Sostituisce `get-software.js`, `get-publishers.js` e il passo `_bulk` del Makefi
 - [x] Workflow notturno (vedi Fase 2)
 
 ### Fase 5: Evoluzione del catalogo (`apps/catalog-website`)
+- [ ] **Home in stile "store", separata dalla ricerca**. La home attuale ([CataloguePage](apps/catalog-website/src/pages/CataloguePage.tsx) su `/`) è di fatto una pagina di ricerca: casella di testo, colonna di filtri e risultati. Il catalogo invece va presentato come uno store di software, dove chi arriva vede subito cosa c'è e scopre il software senza dover sapere cosa cercare. Si separano quindi le due pagine:
+  - **`/` diventa una vetrina**, con una casella di ricerca in alto che porta alla pagina di ricerca e sezioni in evidenza, ognuna con poche schede e un link "Vedi tutti" che apre la ricerca già filtrata:
+    - **per categoria**: le categorie con più software, ognuna con i suoi software in evidenza, più l'elenco completo delle categorie come punto di ingresso
+    - **più recenti**: software entrati da poco nel catalogo e software con un rilascio recente (`releaseDate`); da decidere se tenere due sezioni o una sola
+    - **più adottati / in crescita**: da definire con quale segnale, perché oggi non ce n'è uno affidabile: `usedBy` è deprecato dalla 0.8 e dichiarato da chi pubblica, la vitalità arriva con la Fase 4. Candidati: numero di enti che usano o hanno riusato il software (da `usedBy` finché c'è, poi da una fonte nostra, per esempio i riusi segnalati o i fork di altri enti), vitalità, stelle e fork sul code hosting. Ogni segnale va spiegato nella pagina, senza presentarlo come una valutazione ufficiale (come per l'assistente al riuso)
+    - eventualmente **PNRR**: i software legati alle misure PNRR, che oggi sono uno dei filtri più usati
+    - **publisher in evidenza**, rimandando alla vetrina delle PA (sotto)
+  - **la ricerca si sposta su una pagina sua** (per esempio `/software` o `/cerca`, da decidere), con i filtri rivisti come al punto successivo. Gli URL di oggi con i parametri di ricerca su `/` (`/?q=…&categories=…`) vengono reindirizzati alla nuova pagina con gli stessi parametri, così i link già condivisi continuano a funzionare
+  - **le sezioni si alimentano dall'API**: ordinamenti e aggregazioni su OpenSearch (per data di ingresso, per `releaseDate`, per vitalità quando ci sarà, conteggi per categoria). Verificare cosa manca in `/v2/search` (ordinamento per data di ingresso, aggregazioni per categoria con i primi N risultati) ed eventualmente aggiungere un endpoint `/v2/highlights` con tutte le sezioni in una sola chiamata, in cache
+  - **accessibile come il resto**: ogni sezione con il suo titolo (`h2`) e una lista vera di schede; niente caroselli automatici (se si usano, fermi di default, con controlli da tastiera e annunciati ai lettori di schermo); stesse verifiche del punto successivo
+- [ ] **Pagina di ricerca con filtri semplificati e più accessibili**. Oggi i risultati hanno a sinistra una colonna (`col-lg-3`, [CatalogueFiltersPanel](apps/catalog-website/src/components/catalogue/CatalogueFiltersPanel.tsx)) con tutti i filtri in lunghi elenchi di caselle: PNRR, beneficiari e misure PNRR, categorie, destinatari, stati di sviluppo. È considerata poco accessibile: lunga da attraversare con la tastiera e con un lettore di schermo, ripetuta in un secondo pannello su mobile. Obiettivi:
+  - **togliere la colonna dei filtri a sinistra**: i risultati occupano tutta la larghezza, con la ricerca testuale in alto
+  - **pochi filtri principali** sopra i risultati (da decidere quali, per esempio categoria, destinatari e PNRR), come menu a tendina o elenchi brevi; gli altri in un pannello "Altri filtri" che si apre su richiesta (dialog o disclosure), lo stesso su desktop e su mobile
+  - **filtri attivi visibili** come etichette rimovibili sopra i risultati, con "Rimuovi tutti", e numero dei risultati annunciato ai lettori di schermo (`aria-live`) quando cambia
+  - **accessibilità verificata**: WCAG 2.1 AA e linee guida di design AgID; ogni gruppo di filtri come `fieldset` con `legend`; navigazione completa da tastiera, focus visibile e gestito all'apertura e alla chiusura del pannello; controllo con axe o pa11y e una prova con un lettore di schermo (NVDA o VoiceOver)
+  - **stessi parametri nell'URL** di oggi, così i link già condivisi a una ricerca filtrata continuano a funzionare (anche dopo il redirect da `/`)
+  - conteggi per valore dai risultati di `/v2/search` (già restituisce i conteggi per ambito e categoria), per mostrare solo i valori che danno risultati
 - [ ] Correggere **B3** (`indendedAudience`) e **B4** (`localizedName`)
 - [ ] Ordinamento e badge per vitalità, appena la Fase 2 indicizza `vitalityScore`
-- [ ] **Sezione Pubbliche Amministrazioni** (come `/pa` del vecchio sito):
-  - `/pa`: elenco con ricerca per nome, codice IPA o codice fiscale e filtri per tipologia e regione
+- [ ] **Sezione Pubbliche Amministrazioni** (come `/pa` del vecchio sito), con la stessa impostazione della home: una vetrina e una ricerca separate:
+  - **vetrina dei publisher** (`/pa`, o una sezione della home che rimanda lì): enti con più software pubblicati, enti entrati da poco nel catalogo o con software pubblicati di recente, enti i cui software sono più adottati (stesso segnale della home, da definire), ingressi per tipologia di ente e per regione
+  - **ricerca degli enti** (`/pa` con parametri, o una pagina sua): elenco con ricerca per nome, codice IPA o codice fiscale e filtri per tipologia e regione, con le stesse regole di accessibilità della ricerca dei software
   - `/pa/:ipa`: scheda dell'ente (dati IndicePA: sito, tipologia, territorio) e software pubblicati, filtrati su `publisher.ipa` nell'indice (grazie a `publisher_id`), più quelli di cui l'ente è titolare (`organisation.uri`)
 - [ ] **Compatibilità degli URL**:
   - `/software/:uuid` (attuale) e `/software/<host>/<org>/<repo>` (alias, come le `alias_pages` di Jekyll)
