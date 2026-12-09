@@ -1,0 +1,10 @@
+Catalogo del software {{ include "sc.tag" . }}
+
+  catalogo   https://{{ include "sc.catalogHost" . }}/
+  API        https://{{ include "sc.catalogHost" . }}/v2/status
+  MCP        https://{{ include "sc.catalogHost" . }}/mcp
+  dashboard  https://{{ include "sc.dashboardHost" . }}/
+  alias      {{ include "sc.alias" . }}
+
+Primo giro di crawl e indicizzazione senza aspettare la notte:
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "sc.componentName" (dict "ctx" . "component" "nightly") }} nightly-manuale

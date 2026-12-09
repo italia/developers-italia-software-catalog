@@ -1,0 +1,90 @@
+{{- if .Values.ingress.enabled }}
+{{- $catalog := include "sc.catalogHost" . }}
+{{- $dashboard := include "sc.dashboardHost" . }}
+{{- $tls := .Values.ingress.tlsSecretName | default (printf "%s-tls" (include "sc.fullname" .)) }}
+{{- $api := include "sc.componentName" (dict "ctx" . "component" "api") }}
+# Due host, un certificato: lo chiede l'Ingress di nginx, l'altro usa lo stesso
+# Secret TLS. /v2 va all'API su entrambi gli host: la dashboard la chiama
+# sull'origine da cui riceve il cookie, il catalogo per liste e IndicePA.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "web") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ .Values.ingress.clusterIssuer | quote }}
+    acme.cert-manager.io/http01-edit-in-place: "true"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 64k
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls:
+    - hosts: [{{ $catalog | quote }}, {{ $dashboard | quote }}]
+      secretName: {{ $tls }}
+  rules:
+    {{- range list $catalog $dashboard }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "sc.componentName" (dict "ctx" $ "component" "web") }}
+                port:
+                  name: http
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $api }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # richieste di software di terze parti e onboarding: JSON piccoli
+    nginx.ingress.kubernetes.io/proxy-body-size: 1m
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls:
+    - hosts: [{{ $catalog | quote }}, {{ $dashboard | quote }}]
+      secretName: {{ $tls }}
+  rules:
+    - host: {{ $catalog | quote }}
+      http:
+        paths:
+          - path: /v2
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $api }}
+                port:
+                  name: http
+          {{- if .Values.mcp.enabled }}
+          - path: /mcp
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "sc.componentName" (dict "ctx" . "component" "mcp") }}
+                port:
+                  name: http
+          {{- end }}
+    - host: {{ $dashboard | quote }}
+      http:
+        paths:
+          - path: /v2
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $api }}
+                port:
+                  name: http
+{{- end }}

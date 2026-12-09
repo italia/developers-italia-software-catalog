@@ -1,0 +1,302 @@
+name: deploy
+
+# Immagini, chart Helm e deploy sul cluster AKS developers-italia-prod:
+#   main   → immagini sha-<commit>, chart 0.0.0-main.<sha>, deploy su software-catalog-test
+#   vX.Y.Z → immagini e chart X.Y.Z, deploy su software-catalog (produzione)
+#   altri branch → immagini sha-<commit>, chart 0.0.0-<branch>.<sha>, nessun deploy
+#                  (per provare un branch su un cluster prima del merge)
+# Sulle pull request solo controlli (test, chart), senza pubblicare nulla.
+#
+# Runner: i job dei push girano su arc-runner-software-catalog (cluster AKS,
+# k8s-configuration/helm/arc/values-software-catalog.yaml). Il repository è
+# pubblico: le pull request, che possono arrivare da un fork, restano su
+# ubuntu-latest (guardia sul runs-on di ogni job), così il loro codice non gira
+# mai nel cluster. ci.yml e nightly.yml restano su ubuntu-latest; il giro
+# notturno nel cluster lo fa il CronJob del chart.
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  # Si annullano solo le pull request: interrompere un `helm upgrade` lascia la
+  # release in `pending-upgrade`.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_PREFIX: ghcr.io/italia/software-catalog
+  CHART_PATH: deploy/helm/software-catalog
+  CHART_REGISTRY: oci://ghcr.io/italia/charts
+  HELM_VERSION: v3.16.2
+
+jobs:
+  check:
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'arc-runner-software-catalog' }}
+    timeout-minutes: 20
+    env:
+      # solo per prisma.config.ts: nessun test apre il database
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run db:validate
+      - run: bun run db:generate
+      - run: bun run typecheck
+      - run: bun run test
+
+  chart:
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'arc-runner-software-catalog' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - run: helm lint "$CHART_PATH" -f "$CHART_PATH/ci/ci-values.yaml" --strict
+      - name: Schema dei manifest (kubeconform)
+        run: |
+          helm template software-catalog-test "$CHART_PATH" -n software-catalog-test -f "$CHART_PATH/ci/ci-values.yaml" > rendered.yaml
+          docker run --rm -v "$PWD/rendered.yaml:/rendered.yaml:ro" ghcr.io/yannh/kubeconform:v0.7.0 \
+            -strict -summary -kubernetes-version 1.34.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /rendered.yaml
+
+  # software-catalog: API, MCP, crawler, indexer, sync IndicePA, migrazioni.
+  # software-catalog-web: nginx con catalogo e dashboard compilati.
+  image:
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'arc-runner-software-catalog' }}
+    timeout-minutes: 30
+    needs: [check, chart]
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: software-catalog
+            dockerfile: deploy/docker/Dockerfile
+          - name: software-catalog-web
+            dockerfile: deploy/docker/web.Dockerfile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/italia/${{ matrix.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=sha,format=long
+            type=ref,event=branch
+          labels: |
+            org.opencontainers.image.title=${{ matrix.name }}
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+      # Prima si costruisce in locale e si analizza; il push riusa la cache.
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          load: true
+          tags: ${{ matrix.name }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+      # Solo report, per ora.
+      - name: Vulnerabilità (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.name }}:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '0'
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+
+  helm:
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'arc-runner-software-catalog' }}
+    timeout-minutes: 10
+    needs: [image]
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      chart-version: ${{ steps.ver.outputs.chart }}
+      image-tag: ${{ steps.ver.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Versioni
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "chart=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "image=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            # da main 0.0.0-main.<sha>, dagli altri branch 0.0.0-<branch>.<sha>
+            BRANCH=$(printf '%s' "$GITHUB_REF_NAME" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed 's/--*/-/g; s/^-//; s/-$//' | cut -c1-40)
+            echo "chart=0.0.0-${BRANCH}.${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            echo "image=sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Package e push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package "$CHART_PATH" --version "${{ steps.ver.outputs.chart }}" --app-version "${{ steps.ver.outputs.image }}"
+          helm push "software-catalog-${{ steps.ver.outputs.chart }}.tgz" "$CHART_REGISTRY"
+
+  # La CI cambia solo chart e immagini: i values di ogni ambiente stanno in
+  # teamdigitale/k8s-configuration (helm/software-catalog/<env>/values.yaml) e
+  # li riapplica --reset-then-reuse-values. Mai `--install`: senza quei values il
+  # chart non ha database, host né alias. Finché non c'è il primo install a mano
+  # il deploy viene saltato con un avviso.
+  # Credenziali: ServiceAccount gh-deployer, ruolo admin sul solo namespace
+  # (k8s-configuration/manifests/software-catalog-rbac-ci.yaml).
+  deploy-test:
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'arc-runner-software-catalog' }}
+    # Largo: helm ha già --timeout=10m, e interromperlo lascerebbe la release
+    # in pending-upgrade.
+    timeout-minutes: 30
+    needs: [helm]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment:
+      name: test
+      url: https://catalogo-test.developers.italia.it
+    concurrency:
+      group: deploy-test
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kubeconfig
+      NAMESPACE: software-catalog-test
+      RELEASE: software-catalog-test
+      URL: https://catalogo-test.developers.italia.it
+    steps:
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+      - name: Kubeconfig
+        id: release
+        env:
+          KUBECONFIG_DATA: ${{ secrets.KUBECONFIG_SOFTWARE_CATALOG_TEST }}
+        run: |
+          umask 077
+          printf '%s' "$KUBECONFIG_DATA" > "$KUBECONFIG"
+          kubectl auth whoami
+          if helm status "$RELEASE" -n "$NAMESPACE" >/dev/null 2>&1; then
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::La release $RELEASE non è installata in $NAMESPACE: deploy saltato. Il primo install si fa a mano con i values di k8s-configuration."
+          fi
+      # Hook pre-upgrade: migrazioni Prisma. Se falliscono, l'upgrade si ferma
+      # prima dei Deployment.
+      - name: Deploy
+        if: steps.release.outputs.installed
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm upgrade "$RELEASE" "$CHART_REGISTRY/software-catalog" \
+            --version "${{ needs.helm.outputs.chart-version }}" \
+            --namespace "$NAMESPACE" \
+            --reset-then-reuse-values \
+            --set-string "image.tag=${{ needs.helm.outputs.image-tag }}" \
+            --wait --timeout=10m --atomic
+      - name: Verifica
+        if: steps.release.outputs.installed
+        run: |
+          for d in api web mcp; do
+            kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE-$d" --timeout=5m
+          done
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null -w '%{http_code} /v2/status\n' "$URL/v2/status"
+          curl -fsS --retry 5 --retry-delay 6 --retry-all-errors -o /dev/null -w '%{http_code} /\n' "$URL/"
+          echo "Deploy di ${{ needs.helm.outputs.image-tag }} su test completato"
+
+  deploy-prod:
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'arc-runner-software-catalog' }}
+    timeout-minutes: 30
+    needs: [helm]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment:
+      name: production
+      url: https://catalogo.developers.italia.it
+    # Due tag ravvicinati non devono aggiornare la stessa release insieme.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kubeconfig
+      NAMESPACE: software-catalog
+      RELEASE: software-catalog
+      URL: https://catalogo.developers.italia.it
+    steps:
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4
+      - name: Kubeconfig
+        id: release
+        env:
+          KUBECONFIG_DATA: ${{ secrets.KUBECONFIG_SOFTWARE_CATALOG }}
+        run: |
+          umask 077
+          printf '%s' "$KUBECONFIG_DATA" > "$KUBECONFIG"
+          kubectl auth whoami
+          if helm status "$RELEASE" -n "$NAMESPACE" >/dev/null 2>&1; then
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::La release $RELEASE non è installata in $NAMESPACE: deploy saltato. Il primo install si fa a mano con i values di k8s-configuration."
+          fi
+      # Le migrazioni dell'hook pre-upgrade girano sul database di PRODUZIONE.
+      - name: Deploy
+        if: steps.release.outputs.installed
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm upgrade "$RELEASE" "$CHART_REGISTRY/software-catalog" \
+            --version "${{ needs.helm.outputs.chart-version }}" \
+            --namespace "$NAMESPACE" \
+            --reset-then-reuse-values \
+            --set-string "image.tag=${{ needs.helm.outputs.image-tag }}" \
+            --wait --timeout=10m --atomic
+      - name: Verifica
+        if: steps.release.outputs.installed
+        run: |
+          for d in api web mcp; do
+            kubectl -n "$NAMESPACE" rollout status "deployment/$RELEASE-$d" --timeout=5m
+          done
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null -w '%{http_code} /v2/status\n' "$URL/v2/status"
+          curl -fsS --retry 5 --retry-delay 6 --retry-all-errors -o /dev/null -w '%{http_code} /\n' "$URL/"
+          echo "Deploy di ${{ needs.helm.outputs.image-tag }} in produzione completato"

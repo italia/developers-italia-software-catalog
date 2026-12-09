@@ -1,0 +1,71 @@
+{{- if .Values.mcp.enabled }}
+# Server MCP (Streamable HTTP, POST /mcp): stateless, sola lettura sull'API.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "mcp") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: {{ .Values.mcp.replicaCount }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "sc.selectorLabels" (dict "ctx" . "component" "mcp") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sc.selectorLabels" (dict "ctx" . "component" "mcp") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "sc.fullname" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "sc.podSecurityContext" . | nindent 8 }}
+      {{- include "sc.scheduling" . | nindent 6 }}
+      containers:
+        - name: mcp
+          image: {{ include "sc.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["bun", "apps/mcp/src/http.ts"]
+          env:
+            - name: MCP_PORT
+              value: {{ .Values.mcp.port | quote }}
+            - name: API_BASEURL
+              value: {{ include "sc.apiUrl" . | quote }}
+            - name: MCP_RATE_LIMIT
+              value: {{ .Values.mcp.rateLimit | quote }}
+            {{- with .Values.config.trustProxy }}
+            - name: TRUST_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- include "sc.commonEnv" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.mcp.port }}
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          securityContext:
+            {{- include "sc.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.mcp.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "sc.tmpMount" . | nindent 12 }}
+      volumes:
+        {{- include "sc.tmpVolume" . | nindent 8 }}
+{{- end }}

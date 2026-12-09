@@ -1,0 +1,243 @@
+# Valori predefiniti, nessun segreto. Credenziali e configurazione di ogni
+# ambiente arrivano da un file -f a parte (per il cluster developers-italia-prod:
+# teamdigitale/k8s-configuration, helm/software-catalog/{test,prod}/values.yaml).
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Immagine Bun (deploy/docker/Dockerfile): API, MCP, crawler, indexer, sync di
+# IndicePA, migrazioni. Il tag lo imposta la CI a ogni deploy: sha-<commit> da
+# main, X.Y.Z dai tag vX.Y.Z; vale anche per webImage.
+image:
+  repository: ghcr.io/italia/software-catalog
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Immagine nginx con catalogo e dashboard compilati (deploy/docker/web.Dockerfile).
+webImage:
+  repository: ghcr.io/italia/software-catalog-web
+
+imagePullSecrets: []
+
+# Host pubblici. catalog: catalogo (/), API (/v2), MCP (/mcp) e ricerca
+# (/search, proxy verso OpenSearch). dashboard: onboarding e area riservata
+# (/), API (/v2): il cookie di sessione vale solo sull'host che lo imposta.
+hosts:
+  catalog: ""
+  dashboard: ""
+
+# Configurazione non sensibile dell'API.
+config:
+  # Chi può entrare nella dashboard con il magic link (separati da virgole).
+  # Tutti vuoti: nessuno.
+  dashboardAllowedEmailDomains: ""
+  dashboardAllowedEmails: ""
+  dashboardAdminEmails: ""
+  emailFrom: no-reply@developers.italia.it
+  # Solo per test: tutte le email (anche le PEC dell'onboarding) a questo indirizzo.
+  emailOverrideRecipient: ""
+  emailOnboardingCc: ""
+  emailOnboardingBcc: ""
+  smtp:
+    host: ""
+    port: "587"
+    secure: "false"
+    username: ""
+  # "true": indirizzo del client da X-Forwarded-For. API e MCP ne prendono la
+  # PRIMA voce, che dietro ingress-nginx con compute-full-forwarded-for è scelta
+  # dal client: lasciarlo vuoto finché non leggono l'ultima. Senza, i limiti di
+  # frequenza valgono per tutta l'istanza.
+  trustProxy: ""
+  # Variabili non sensibili aggiuntive per API, MCP e job (mappa NOME: valore).
+  env: {}
+
+# OpenSearch condiviso. I componenti Bun verificano il certificato TLS: usano
+# l'host pubblico (certificato Let's Encrypt). Il proxy /search di nginx usa il
+# Service interno, che ha un certificato demo, senza verificarlo (come
+# ingress-nginx verso lo stesso backend).
+opensearch:
+  url: https://opensearch.developers.italia.it
+  internalUrl: https://opensearch-cluster-master.opensearch.svc.cluster.local:9200
+  # Alias del catalogo, da tenere distinto da developers_italia_it (il catalogo
+  # attuale di developers.italia.it). Gli indici versionati sono
+  # <indexPrefix>-<data>; il prefisso deve iniziare con l'alias.
+  alias: ""
+  indexPrefix: ""
+  replicas: "0"
+  # Utenti del security plugin: apiUser per lo stato in dashboard (lettura di
+  # salute e alias), indexerUser per creare indici e spostare l'alias.
+  apiUser: ""
+  indexerUser: ""
+
+# Valori sensibili: finiscono in un Secret del chart, oppure si indica un
+# Secret esistente con le stesse chiavi (secrets.existingSecret):
+# DATABASE_URL, API_TOKENS, API_BEARER_TOKEN, e i facoltativi SMTP_PASSWORD,
+# OPENSEARCH_API_PASS, OPENSEARCH_INDEXER_PASS, GITHUB_TOKEN, GITLAB_TOKEN,
+# GITEA_TOKEN.
+secrets:
+  existingSecret: ""
+  # SecretProviderClass (driver Secrets Store CSI, es. Azure Key Vault) che
+  # sincronizza existingSecret: i pod che leggono il Secret la montano.
+  secretProviderClass: ""
+  # postgresql://utente:password@host:5432/db?sslmode=require
+  databaseUrl: ""
+  # token dei client macchina accettati dall'API, separati da virgole: deve
+  # contenere apiBearerToken (openssl rand -hex 24)
+  apiTokens: ""
+  # token con cui crawler e indexer scrivono sull'API
+  apiBearerToken: ""
+  smtpPassword: ""
+  opensearchApiPassword: ""
+  opensearchIndexerPassword: ""
+  # crawler (e controllo di GitHub nello stato): senza, 60 richieste l'ora
+  githubToken: ""
+  gitlabToken: ""
+  giteaToken: ""
+  extra: {}
+
+api:
+  replicaCount: 1
+  port: 3001
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+# Server MCP (Streamable HTTP su /mcp): sola lettura sopra l'API.
+mcp:
+  enabled: true
+  replicaCount: 1
+  port: 3002
+  rateLimit: "120"
+  resources:
+    requests:
+      cpu: 20m
+      memory: 96Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+# nginx: catalogo, dashboard e proxy della ricerca.
+web:
+  replicaCount: 1
+  port: 8080
+  # richieste di ricerca al secondo per client verso OpenSearch
+  searchRate: 10r/s
+  searchBurst: 30
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
+
+# Migrazioni Prisma (e vocabolari controllati) in un Job hook
+# pre-install/pre-upgrade: se falliscono l'upgrade si ferma prima dei Deployment.
+migrate:
+  enabled: true
+  seedVocabularies: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+
+# Giro notturno: crawl dei publiccode.yml (initContainer), poi indicizzazione
+# su OpenSearch con swap dell'alias.
+nightly:
+  enabled: true
+  schedule: "0 3 * * *"
+  timeZone: Europe/Rome
+  suspend: false
+  crawlerConcurrency: "8"
+  crawlArgs: []
+  indexArgs: []
+  activeDeadlineSeconds: 18000
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# Sincronizzazione delle amministrazioni da IndicePA: almeno una volta a
+# settimana (lo stato in dashboard la segnala in ritardo dopo 8 giorni).
+syncIpa:
+  enabled: true
+  schedule: "0 4 * * 1"
+  timeZone: Europe/Rome
+  suspend: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+
+service:
+  type: ClusterIP
+
+ingress:
+  enabled: true
+  className: nginx
+  tlsSecretName: ""
+  clusterIssuer: letsencrypt-prod
+  annotations: {}
+
+# Pod e container: utente non root, filesystem di sola lettura, nessuna
+# capability. Le cartelle scrivibili sono emptyDir (vedi i template).
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: ["ALL"]
+
+tmpSizeLimit: 256Mi
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: ingress-nginx
+  # Pod di OpenSearch (proxy /search sul Service interno).
+  opensearch:
+    namespace: opensearch
+    podLabels:
+      app.kubernetes.io/name: opensearch
+    port: 9200
+  # Indirizzi pubblici dell'ingress: con Cilium il traffico da un pod verso il
+  # LoadBalancer del cluster arriva ai pod di ingress-nginx, che sono ammessi
+  # per selector; l'ipBlock copre il caso in cui esca davvero.
+  ingressLoadBalancerIPs: []
+  postgres:
+    cidrs: []
+    port: 5432
+  # Indirizzi IPv4 pubblici da escludere dalle regole verso Internet, per
+  # esempio il kube-apiserver di un cluster con l'endpoint dell'API pubblico
+  # (AKS non privato): la regola 0.0.0.0/0 lo raggiungerebbe.
+  internetExcept: []
+  smtpPorts: [587]
+  # Porte su Internet del crawler (code hosting e publiccode.yml).
+  crawlerPorts: [80, 443]
+
+prometheusRule:
+  enabled: false
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

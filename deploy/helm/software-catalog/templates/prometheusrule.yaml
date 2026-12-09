@@ -1,0 +1,58 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- $ns := .Release.Namespace }}
+{{- $prefix := include "sc.fullname" . }}
+# Gli alert di disponibilità scattano solo se il carico vuole repliche: lo
+# scale-to-zero notturno degli ambienti di test non è un guasto.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "sc.fullname" . }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: software-catalog.availability
+      rules:
+        - alert: SoftwareCatalogDown
+          expr: |
+            sum by (namespace, deployment) (kube_deployment_status_replicas_available{namespace="{{ $ns }}", deployment=~"{{ $prefix }}-(api|web|mcp)"}) == 0
+              and
+            sum by (namespace, deployment) (kube_deployment_spec_replicas{namespace="{{ $ns }}", deployment=~"{{ $prefix }}-(api|web|mcp)"}) > 0
+          for: 5m
+          labels:
+            severity: critical
+            service: software-catalog
+          annotations:
+            summary: "Catalogo del software: {{ "{{ $labels.deployment }}" }} senza repliche disponibili"
+            description: "Il Deployment {{ "{{ $labels.namespace }}/{{ $labels.deployment }}" }} non ha pod pronti da 5 minuti."
+        - alert: SoftwareCatalogPodRestarting
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="{{ $ns }}", pod=~"{{ $prefix }}-(api|web|mcp)-.*"}[30m]) > 3
+          labels:
+            severity: warning
+            service: software-catalog
+          annotations:
+            summary: "Catalogo del software: riavvii ripetuti di {{ "{{ $labels.pod }}" }}"
+            description: "Il container {{ "{{ $labels.container }}" }} si è riavviato più di 3 volte in 30 minuti."
+    - name: software-catalog.jobs
+      rules:
+        - alert: SoftwareCatalogJobFailed
+          expr: |
+            kube_job_status_failed{namespace="{{ $ns }}", job_name=~"{{ $prefix }}-(nightly|sync-ipa)-.*"} > 0
+          labels:
+            severity: warning
+            service: software-catalog
+          annotations:
+            summary: "Catalogo del software: job {{ "{{ $labels.job_name }}" }} fallito"
+            description: "Crawl e indicizzazione (nightly) o sync di IndicePA non sono andati a buon fine: kubectl -n {{ $ns }} logs job/{{ "{{ $labels.job_name }}" }} --all-containers."
+        - alert: SoftwareCatalogIndexStale
+          expr: |
+            time() - kube_cronjob_status_last_successful_time{namespace="{{ $ns }}", cronjob="{{ $prefix }}-nightly"} > 36 * 3600
+          for: 30m
+          labels:
+            severity: warning
+            service: software-catalog
+          annotations:
+            summary: "Catalogo del software: indice non aggiornato da più di 36 ore"
+            description: "L'ultimo giro notturno riuscito è di oltre 36 ore fa: la ricerca mostra dati vecchi."
+{{- end }}

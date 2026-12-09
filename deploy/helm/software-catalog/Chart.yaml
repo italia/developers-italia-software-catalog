@@ -1,0 +1,9 @@
+apiVersion: v2
+name: software-catalog
+description: Catalogo del software pubblico di Developers Italia (API, MCP, catalogo, dashboard, crawler e indexer)
+type: application
+version: 0.1.0
+appVersion: "main"
+home: https://github.com/italia/developers-italia-software-catalog
+sources:
+  - https://github.com/italia/developers-italia-software-catalog

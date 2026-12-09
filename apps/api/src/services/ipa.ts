@@ -76,18 +76,56 @@ export function toIpaRow(r: EnteRecord): IpaRow {
   };
 }
 
-async function fetchEnti(log: (m: string) => void): Promise<EnteRecord[]> {
-  const pageSize = 5000;
+type EntiPage = { success: boolean; result: { records: EnteRecord[]; total: number } };
+
+export interface FetchEntiOptions {
+  fetch?: typeof fetch;
+  pageSize?: number;
+  /** Tentativi per pagina e attesa iniziale fra un tentativo e l'altro (raddoppia). */
+  attempts?: number;
+  retryDelayMs?: number;
+}
+
+/**
+ * IndicePA chiude a volte la connessione a metà di una pagina (ECONNRESET, ECONNREFUSED,
+ * 5xx): ogni pagina si riprova da sola, senza ricominciare lo scarico da capo.
+ */
+async function fetchPage(url: string, log: (m: string) => void, o: Required<FetchEntiOptions>): Promise<EntiPage> {
+  for (let attempt = 1, delay = o.retryDelayMs; ; attempt++, delay *= 2) {
+    let retryable = true;
+    try {
+      const res = await o.fetch(url, {
+        headers: { "User-Agent": "developers-italia-software-catalog" },
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!res.ok) {
+        retryable = res.status >= 500 || res.status === 429;
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const body = (await res.json()) as EntiPage;
+      if (!body.success) {
+        retryable = false;
+        throw new Error("risposta senza success");
+      }
+      return body;
+    } catch (e) {
+      const msg = (e as { code?: string }).code ?? (e as Error).message;
+      if (!retryable || attempt >= o.attempts) throw new Error(`IndicePA: ${msg} su ${url}`);
+      log(`  ${msg}, riprovo fra ${delay / 1000}s (tentativo ${attempt + 1}/${o.attempts})`);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+}
+
+export async function fetchEnti(log: (m: string) => void, opts: FetchEntiOptions = {}): Promise<EnteRecord[]> {
+  const o = { fetch, pageSize: 2000, attempts: 5, retryDelayMs: 5000, ...opts };
   const all: EnteRecord[] = [];
-  for (let offset = 0; ; offset += pageSize) {
-    const url = `${CKAN}/datastore_search?resource_id=${ENTI_RESOURCE}&limit=${pageSize}&offset=${offset}`;
-    const res = await fetch(url, { headers: { "User-Agent": "developers-italia-software-catalog" } });
-    if (!res.ok) throw new Error(`IndicePA: HTTP ${res.status} su ${url}`);
-    const body = (await res.json()) as { success: boolean; result: { records: EnteRecord[]; total: number } };
-    if (!body.success) throw new Error("IndicePA: risposta senza success");
+  for (let offset = 0; ; offset += o.pageSize) {
+    const url = `${CKAN}/datastore_search?resource_id=${ENTI_RESOURCE}&limit=${o.pageSize}&offset=${offset}`;
+    const body = await fetchPage(url, log, o);
     all.push(...body.result.records);
     log(`  ${all.length}/${body.result.total}`);
-    if (body.result.records.length < pageSize || all.length >= body.result.total) return all;
+    if (body.result.records.length < o.pageSize || all.length >= body.result.total) return all;
   }
 }
 
