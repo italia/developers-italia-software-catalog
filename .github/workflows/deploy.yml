@@ -3,6 +3,8 @@ name: deploy
 # Immagini, chart Helm e deploy sul cluster AKS developers-italia-prod:
 #   main   → immagini sha-<commit>, chart 0.0.0-main.<sha>, deploy su software-catalog-test
 #   vX.Y.Z → immagini e chart X.Y.Z, deploy su software-catalog (produzione)
+#   altri branch → immagini sha-<commit>, chart 0.0.0-<branch>.<sha>, nessun deploy
+#                  (per provare un branch su un cluster prima del merge)
 # Sulle pull request solo controlli (test, chart), senza pubblicare nulla.
 #
 # Runner: i job dei push girano su arc-runner-software-catalog (cluster AKS,
@@ -13,7 +15,7 @@ name: deploy
 # notturno nel cluster lo fa il CronJob del chart.
 on:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
   pull_request:
 
@@ -155,7 +157,9 @@ jobs:
             echo "chart=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
             echo "image=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           else
-            echo "chart=0.0.0-main.${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            # da main 0.0.0-main.<sha>, dagli altri branch 0.0.0-<branch>.<sha>
+            BRANCH=$(printf '%s' "$GITHUB_REF_NAME" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | sed 's/--*/-/g; s/^-//; s/-$//' | cut -c1-40)
+            echo "chart=0.0.0-${BRANCH}.${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
             echo "image=sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           fi
       - name: Package e push
