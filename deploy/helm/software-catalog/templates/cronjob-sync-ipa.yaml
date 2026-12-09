@@ -1,0 +1,59 @@
+{{- if .Values.syncIpa.enabled }}
+# Amministrazioni da IndicePA (open data CKAN) direttamente nel database.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "sync-ipa") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sync-ipa
+spec:
+  schedule: {{ .Values.syncIpa.schedule | quote }}
+  {{- with .Values.syncIpa.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  suspend: {{ .Values.syncIpa.suspend }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: {{ include "sc.name" . }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/component: sync-ipa
+          annotations:
+            checksum/secret: {{ include "sc.secretChecksum" . | quote }}
+        spec:
+          serviceAccountName: {{ include "sc.fullname" . }}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            {{- include "sc.podSecurityContext" . | nindent 12 }}
+          {{- include "sc.scheduling" . | nindent 10 }}
+          containers:
+            - name: sync-ipa
+              image: {{ include "sc.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["bun", "apps/api/src/jobs/sync-ipa.ts"]
+              env:
+                - name: JOB_TRIGGER
+                  value: scheduled
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "DATABASE_URL" "key" "DATABASE_URL") | nindent 16 }}
+                {{- include "sc.commonEnv" . | nindent 16 }}
+              securityContext:
+                {{- include "sc.securityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.syncIpa.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "sc.tmpMount" . | nindent 16 }}
+                {{- include "sc.secretsStoreMount" . | nindent 16 }}
+          volumes:
+            {{- include "sc.tmpVolume" . | nindent 12 }}
+            {{- include "sc.secretsStoreVolume" . | nindent 12 }}
+{{- end }}

@@ -1,0 +1,21 @@
+{{- $ports := dict "api" .Values.api.port "web" .Values.web.port }}
+{{- if .Values.mcp.enabled }}{{ $_ := set $ports "mcp" .Values.mcp.port }}{{ end }}
+{{- range $comp, $port := $ports }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" $ "component" $comp) }}
+  labels:
+    {{- include "sc.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $comp }}
+spec:
+  type: {{ $.Values.service.type }}
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "sc.selectorLabels" (dict "ctx" $ "component" $comp) | nindent 4 }}
+{{- end }}

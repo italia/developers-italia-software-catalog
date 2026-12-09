@@ -1,0 +1,127 @@
+{{- $os := urlParse .Values.opensearch.internalUrl }}
+# nginx di catalogo e dashboard. Scrive solo in /tmp (pid e file temporanei).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "web") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+data:
+  nginx.conf: |
+    worker_processes auto;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+
+    events {
+      worker_connections 1024;
+    }
+
+    http {
+      include /etc/nginx/mime.types;
+      default_type application/octet-stream;
+      client_body_temp_path /tmp/client_temp;
+      proxy_temp_path /tmp/proxy_temp;
+      fastcgi_temp_path /tmp/fastcgi_temp;
+      uwsgi_temp_path /tmp/uwsgi_temp;
+      scgi_temp_path /tmp/scgi_temp;
+      server_tokens off;
+      sendfile on;
+      keepalive_timeout 65;
+      gzip on;
+      gzip_types text/css application/javascript application/json image/svg+xml;
+
+      # Indirizzo del client: ingress-nginx lo aggiunge in fondo a
+      # X-Forwarded-For; si scartano da destra gli indirizzi privati (ingress,
+      # pod), quello che resta non lo può scegliere il client.
+      real_ip_header X-Forwarded-For;
+      real_ip_recursive on;
+      set_real_ip_from 10.0.0.0/8;
+      set_real_ip_from 172.16.0.0/12;
+      set_real_ip_from 192.168.0.0/16;
+      set_real_ip_from 100.64.0.0/10;
+
+      log_format main '$remote_addr "$request" $status $body_bytes_sent $request_time "$http_user_agent"';
+      access_log /dev/stdout main;
+
+      limit_req_zone $binary_remote_addr zone=search:10m rate={{ .Values.web.searchRate }};
+      limit_req_status 429;
+
+      upstream opensearch {
+        server {{ $os.host }};
+        keepalive 8;
+      }
+
+      server {
+        listen {{ .Values.web.port }} default_server;
+        server_name {{ include "sc.catalogHost" . }};
+        root /usr/share/nginx/html/catalog;
+        include /etc/nginx/catalog/headers.inc;
+
+        location = /healthz {
+          access_log off;
+          default_type text/plain;
+          return 200 "ok\n";
+        }
+
+        # Ricerca del catalogo: il browser chiede l'indice developers_italia_it
+        # (scritto nel codice), il proxy lo porta sull'alias di questa istanza.
+        # Solo _search, in lettura e anonima.
+        location = /search/developers_italia_it/_search {
+          limit_except GET POST { deny all; }
+          limit_req zone=search burst={{ .Values.web.searchBurst }} nodelay;
+          client_max_body_size 64k;
+          rewrite ^ /{{ include "sc.alias" . }}/_search break;
+          proxy_pass {{ $os.scheme }}://opensearch;
+          {{- if eq $os.scheme "https" }}
+          # Certificato demo del Service interno di OpenSearch: nessuna
+          # verifica, come ingress-nginx verso lo stesso backend.
+          proxy_ssl_verify off;
+          {{- end }}
+          proxy_http_version 1.1;
+          proxy_set_header Connection "";
+          proxy_set_header Authorization "";
+          proxy_set_header Cookie "";
+          proxy_hide_header Access-Control-Allow-Origin;
+          proxy_read_timeout 30s;
+        }
+
+        location /search/ {
+          return 404;
+        }
+
+        location /assets/ {
+          include /etc/nginx/catalog/headers.inc;
+          add_header Cache-Control "public, max-age=31536000, immutable";
+          try_files $uri =404;
+        }
+
+        location / {
+          include /etc/nginx/catalog/headers.inc;
+          add_header Cache-Control "no-cache";
+          try_files $uri $uri/ /index.html;
+        }
+      }
+
+      server {
+        listen {{ .Values.web.port }};
+        server_name {{ include "sc.dashboardHost" . }};
+        root /usr/share/nginx/html/dashboard;
+        include /etc/nginx/catalog/headers.inc;
+
+        location /assets/ {
+          include /etc/nginx/catalog/headers.inc;
+          add_header Cache-Control "public, max-age=31536000, immutable";
+          try_files $uri =404;
+        }
+
+        location / {
+          include /etc/nginx/catalog/headers.inc;
+          add_header Cache-Control "no-cache";
+          try_files $uri $uri/ /index.html;
+        }
+      }
+    }
+  headers.inc: |
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header X-Frame-Options "DENY" always;

@@ -1,0 +1,57 @@
+{{- if .Values.migrate.enabled }}
+# Migrazioni Prisma prima dei Deployment (l'API non le applica all'avvio),
+# poi i vocabolari controllati (idempotente).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "migrate") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        {{- /* Fuori dai selector dei Deployment e dei Service. */}}
+        app.kubernetes.io/part-of: {{ include "sc.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: migrate
+    spec:
+      # Il ServiceAccount del chart non esiste ancora al pre-install: quello di
+      # default, senza token.
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        {{- include "sc.podSecurityContext" . | nindent 8 }}
+      {{- include "sc.scheduling" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "sc.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - sh
+            - -ec
+            - |
+              cd /app/packages/db && bun --bun node_modules/.bin/prisma migrate deploy
+              {{- if .Values.migrate.seedVocabularies }}
+              cd /app && bun packages/db/scripts/seed-vocabularies.ts
+              {{- end }}
+          env:
+            {{- include "sc.secretEnv" (dict "ctx" . "name" "DATABASE_URL" "key" "DATABASE_URL") | nindent 12 }}
+          securityContext:
+            {{- include "sc.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "sc.tmpMount" . | nindent 12 }}
+            {{- include "sc.secretsStoreMount" . | nindent 12 }}
+      volumes:
+        {{- include "sc.tmpVolume" . | nindent 8 }}
+        {{- include "sc.secretsStoreVolume" . | nindent 8 }}
+{{- end }}

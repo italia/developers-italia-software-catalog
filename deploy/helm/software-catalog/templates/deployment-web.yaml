@@ -1,0 +1,59 @@
+# nginx: catalogo e dashboard (SPA) e proxy della ricerca verso OpenSearch.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "web") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  replicas: {{ .Values.web.replicaCount }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "sc.selectorLabels" (dict "ctx" . "component" "web") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sc.selectorLabels" (dict "ctx" . "component" "web") | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap-web.yaml") . | sha256sum | quote }}
+    spec:
+      serviceAccountName: {{ include "sc.fullname" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "sc.podSecurityContext" . | nindent 8 }}
+      {{- include "sc.scheduling" . | nindent 6 }}
+      containers:
+        - name: nginx
+          image: {{ include "sc.webImage" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["nginx", "-g", "daemon off;", "-c", "/etc/nginx/catalog/nginx.conf"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.web.port }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          securityContext:
+            {{- include "sc.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "sc.tmpMount" . | nindent 12 }}
+            - name: config
+              mountPath: /etc/nginx/catalog
+              readOnly: true
+      volumes:
+        {{- include "sc.tmpVolume" . | nindent 8 }}
+        - name: config
+          configMap:
+            name: {{ include "sc.componentName" (dict "ctx" . "component" "web") }}

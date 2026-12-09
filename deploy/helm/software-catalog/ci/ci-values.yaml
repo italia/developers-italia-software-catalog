@@ -1,0 +1,8 @@
+image: {tag: sha-test}
+imagePullSecrets: [{name: ghcr-secret}]
+hosts: {catalog: catalogo.example.org, dashboard: catalogo-dashboard.example.org}
+config: {dashboardAdminEmails: admin@example.org, smtp: {host: smtp.example.org, username: user}}
+opensearch: {alias: software_catalog_ci, apiUser: sc_api, indexerUser: sc_indexer}
+secrets: {databaseUrl: "postgresql://u:p@h:5432/db?sslmode=require", apiTokens: x, apiBearerToken: x, smtpPassword: y, githubToken: z}
+networkPolicy: {postgres: {cidrs: [172.213.241.163/32]}, ingressLoadBalancerIPs: [9.235.123.51]}
+prometheusRule: {enabled: true}

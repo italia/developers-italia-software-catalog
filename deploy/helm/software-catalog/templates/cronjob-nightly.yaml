@@ -1,0 +1,94 @@
+{{- if .Values.nightly.enabled }}
+{{- $alias := include "sc.alias" . }}
+# Giro notturno, come .github/workflows/nightly.yml: il crawler (initContainer)
+# aggiorna i software via API, poi l'indexer costruisce un indice nuovo e ci
+# sposta l'alias. Se il crawl fallisce l'indice resta quello di prima.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "nightly") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: nightly
+spec:
+  schedule: {{ .Values.nightly.schedule | quote }}
+  {{- with .Values.nightly.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  suspend: {{ .Values.nightly.suspend }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Niente nuovi tentativi: un crawl ripetuto rifà ore di richieste.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.nightly.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: {{ include "sc.name" . }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/component: nightly
+          annotations:
+            checksum/secret: {{ include "sc.secretChecksum" . | quote }}
+        spec:
+          serviceAccountName: {{ include "sc.fullname" . }}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            {{- include "sc.podSecurityContext" . | nindent 12 }}
+          {{- include "sc.scheduling" . | nindent 10 }}
+          initContainers:
+            - name: crawl
+              image: {{ include "sc.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["bun", "apps/crawler/src/index.ts", "crawl"{{ range .Values.nightly.crawlArgs }}, {{ . | quote }}{{ end }}]
+              env:
+                - name: API_BASEURL
+                  value: {{ include "sc.apiUrl" . | quote }}
+                - name: CRAWLER_CONCURRENCY
+                  value: {{ .Values.nightly.crawlerConcurrency | quote }}
+                - name: JOB_TRIGGER
+                  value: nightly
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "API_BEARER_TOKEN" "key" "API_BEARER_TOKEN") | nindent 16 }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "GITHUB_TOKEN" "key" "GITHUB_TOKEN" "optional" true) | nindent 16 }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "GITLAB_TOKEN" "key" "GITLAB_TOKEN" "optional" true) | nindent 16 }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "GITEA_TOKEN" "key" "GITEA_TOKEN" "optional" true) | nindent 16 }}
+                {{- include "sc.commonEnv" . | nindent 16 }}
+              securityContext:
+                {{- include "sc.securityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.nightly.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "sc.tmpMount" . | nindent 16 }}
+                {{- include "sc.secretsStoreMount" . | nindent 16 }}
+          containers:
+            - name: index
+              image: {{ include "sc.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["bun", "apps/indexer/src/index.ts", "--output", "/tmp/elasticsearch.bulk"{{ range .Values.nightly.indexArgs }}, {{ . | quote }}{{ end }}]
+              env:
+                - name: API_BASEURL
+                  value: {{ include "sc.apiUrl" . | quote }}
+                - name: JOB_TRIGGER
+                  value: nightly
+                - name: OPENSEARCH_INDEX_PREFIX
+                  value: {{ .Values.opensearch.indexPrefix | default (printf "%s_catalog" $alias) | quote }}
+                - name: OPENSEARCH_REPLICAS
+                  value: {{ .Values.opensearch.replicas | quote }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "API_BEARER_TOKEN" "key" "API_BEARER_TOKEN") | nindent 16 }}
+                {{- include "sc.opensearchEnv" (dict "ctx" . "user" .Values.opensearch.indexerUser "key" "OPENSEARCH_INDEXER_PASS") | nindent 16 }}
+                {{- include "sc.commonEnv" . | nindent 16 }}
+              securityContext:
+                {{- include "sc.securityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.nightly.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "sc.tmpMount" . | nindent 16 }}
+                {{- include "sc.secretsStoreMount" . | nindent 16 }}
+          volumes:
+            {{- include "sc.tmpVolume" . | nindent 12 }}
+            {{- include "sc.secretsStoreVolume" . | nindent 12 }}
+{{- end }}

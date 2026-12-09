@@ -1,0 +1,195 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+# Scritte per Azure CNI Powered by Cilium: un ipBlock non corrisponde mai a IP
+# di pod o nodi, quindi le destinazioni nel cluster usano i selector, e gli
+# ipBlock valgono solo verso Internet e verso il PostgreSQL gestito.
+#
+# 1. Tutti i pod della release (anche Job e CronJob): nessun traffico oltre a
+#    quello ammesso dalle policy seguenti.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc.fullname" . }}-default-deny
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+---
+# 2. API: dall'ingress, dal server MCP e dal giro notturno. Esce verso
+#    PostgreSQL, SMTP, OpenSearch (host pubblico) e HTTPS su Internet (controllo
+#    dei publiccode.yml di terze parti, GitHub per lo stato).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "api") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sc.selectorLabels" (dict "ctx" . "component" "api") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.ingressNamespace }}
+        {{- if .Values.mcp.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "sc.selectorLabels" (dict "ctx" . "component" "mcp") | nindent 14 }}
+        {{- end }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: nightly
+      ports:
+        - protocol: TCP
+          port: {{ .Values.api.port }}
+  egress:
+    {{- include "sc.np.dns" . | nindent 4 }}
+    {{- include "sc.np.postgres" . | nindent 4 }}
+    {{- include "sc.np.opensearchPublic" . | nindent 4 }}
+    {{- if $np.smtpPorts }}
+    - to:
+        {{- include "sc.np.internet" . | nindent 8 }}
+      ports:
+        {{- range $np.smtpPorts }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- end }}
+    - to:
+        {{- include "sc.np.internet" . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- if .Values.mcp.enabled }}
+---
+# 3. MCP: dall'ingress; esce solo verso l'API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "mcp") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sc.selectorLabels" (dict "ctx" . "component" "mcp") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.ingressNamespace }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.mcp.port }}
+  egress:
+    {{- include "sc.np.dns" . | nindent 4 }}
+    {{- include "sc.np.api" . | nindent 4 }}
+{{- end }}
+---
+# 4. nginx: dall'ingress; esce solo verso i pod di OpenSearch (proxy /search).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "web") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sc.selectorLabels" (dict "ctx" . "component" "web") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.ingressNamespace }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.web.port }}
+  egress:
+    {{- include "sc.np.dns" . | nindent 4 }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.opensearch.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $np.opensearch.podLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $np.opensearch.port }}
+---
+# 5. Giro notturno: nessun ingresso. Il crawler legge da qualsiasi code
+#    hosting (anche GitLab e Gitea su domini propri, a volte in http) e scrive
+#    sull'API; l'indexer legge dall'API e scrive su OpenSearch.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "nightly") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: nightly
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "sc.np.dns" . | nindent 4 }}
+    {{- include "sc.np.api" . | nindent 4 }}
+    {{- include "sc.np.opensearchPublic" . | nindent 4 }}
+    - to:
+        {{- include "sc.np.internet" . | nindent 8 }}
+      ports:
+        {{- range $np.crawlerPorts }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+---
+# 6. Sync di IndicePA: PostgreSQL e HTTPS su Internet (indicepa.gov.it).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "sync-ipa") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: sync-ipa
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "sc.np.dns" . | nindent 4 }}
+    {{- include "sc.np.postgres" . | nindent 4 }}
+    - to:
+        {{- include "sc.np.internet" . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# 7. Job di migrate: solo PostgreSQL.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "migrate") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: migrate
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "sc.np.dns" . | nindent 4 }}
+    {{- include "sc.np.postgres" . | nindent 4 }}
+{{- end }}
