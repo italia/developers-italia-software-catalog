@@ -25,6 +25,14 @@ spec:
       # Niente nuovi tentativi: un crawl ripetuto rifà ore di richieste.
       backoffLimit: 0
       activeDeadlineSeconds: {{ .Values.nightly.activeDeadlineSeconds }}
+      # Un pod interrotto da fuori (drain, scale-down, nodo spot) non conta
+      # come tentativo: il Job ne crea un altro. Un errore del giro invece sì.
+      podFailurePolicy:
+        rules:
+          - action: Ignore
+            onPodConditions:
+              - type: DisruptionTarget
+                status: "True"
       template:
         metadata:
           labels:
@@ -33,6 +41,8 @@ spec:
             app.kubernetes.io/component: nightly
           annotations:
             checksum/secret: {{ include "sc.secretChecksum" . | quote }}
+            # Il cluster autoscaler non spegne il nodo mentre il giro è in corso.
+            cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
         spec:
           serviceAccountName: {{ include "sc.fullname" . }}
           automountServiceAccountToken: false
