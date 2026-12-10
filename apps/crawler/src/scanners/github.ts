@@ -1,4 +1,4 @@
-import { config } from "../config.ts";
+import { githubAuth } from "../github-auth.ts";
 import { getJson } from "../http.ts";
 import { PubliccodeNotFoundError, type Emit, type Publisher, type Scanner } from "../types.ts";
 
@@ -13,11 +13,14 @@ interface GhRepo {
 
 const API = "https://api.github.com";
 
-const headers = (): Record<string, string> => ({
-  Accept: "application/vnd.github+json",
-  "X-GitHub-Api-Version": "2022-11-28",
-  ...(config.githubToken && { Authorization: `Bearer ${config.githubToken}` }),
-});
+const headers = async (): Promise<Record<string, string>> => {
+  const authorization = await githubAuth.authorization();
+  return {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    ...(authorization && { Authorization: authorization }),
+  };
+};
 
 /** Cerca publiccode.yml nel repository; emette il repository se c'è. */
 async function emitIfPubliccode(repo: GhRepo, foundUrl: string, publisher: Publisher, emit: Emit) {
@@ -25,7 +28,7 @@ async function emitIfPubliccode(repo: GhRepo, foundUrl: string, publisher: Publi
 
   const { status, data } = await getJson<{ download_url: string | null }>(
     `${API}/repos/${repo.full_name}/contents/publiccode.yml`,
-    { headers: headers() },
+    { headers: await headers() },
   );
   if (status === 404) throw new PubliccodeNotFoundError(repo.full_name);
   if (!data?.download_url) throw new Error(`[${repo.full_name}] publiccode.yml non leggibile (HTTP ${status})`);
@@ -49,10 +52,10 @@ export const github: Scanner = {
     // Organizzazione, poi utente (compatibilità con la versione Go).
     let kind: "orgs" | "users" = "orgs";
     for (let page = 1; ; page++) {
-      let res = await getJson<GhRepo[]>(`${API}/${kind}/${owner}/repos?per_page=100&page=${page}`, { headers: headers() });
+      let res = await getJson<GhRepo[]>(`${API}/${kind}/${owner}/repos?per_page=100&page=${page}`, { headers: await headers() });
       if (res.status === 404 && kind === "orgs" && page === 1) {
         kind = "users";
-        res = await getJson<GhRepo[]>(`${API}/users/${owner}/repos?per_page=100&page=${page}`, { headers: headers() });
+        res = await getJson<GhRepo[]>(`${API}/users/${owner}/repos?per_page=100&page=${page}`, { headers: await headers() });
       }
       if (!res.data) throw new Error(`impossibile elencare i repository di ${url} (HTTP ${res.status})`);
 
@@ -71,7 +74,7 @@ export const github: Scanner = {
     const parts = new URL(url).pathname.replace(/\.git$/, "").split("/").filter(Boolean);
     if (parts.length !== 2) throw new Error(`non sembra un repository GitHub: ${url}`);
 
-    const { status, data } = await getJson<GhRepo>(`${API}/repos/${parts[0]}/${parts[1]}`, { headers: headers() });
+    const { status, data } = await getJson<GhRepo>(`${API}/repos/${parts[0]}/${parts[1]}`, { headers: await headers() });
     if (!data) throw new Error(`impossibile leggere il repository ${url} (HTTP ${status})`);
     await emitIfPubliccode(data, url, publisher, emit);
   },

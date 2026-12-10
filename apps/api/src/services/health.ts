@@ -281,7 +281,10 @@ async function smtpCheck(): Promise<Check> {
 
 async function githubCheck(): Promise<Check> {
   const token = process.env.GITHUB_TOKEN;
-  if (!token) return { level: "unknown", summary: "GITHUB_TOKEN non impostato nell'API", details: [] };
+  if (!token) {
+    // Con la GitHub App la chiave privata resta al crawler: l'API non ha credenziali per leggere i limiti.
+    return { level: "unknown", summary: "GITHUB_TOKEN non impostato nell'API", details: [] };
+  }
   const res = await fetch("https://api.github.com/rate_limit", {
     headers: { Authorization: `Bearer ${token}`, "User-Agent": "developers-italia-software-catalog", Accept: "application/vnd.github+json" },
   });
