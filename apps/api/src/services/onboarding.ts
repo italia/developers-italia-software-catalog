@@ -25,6 +25,7 @@ export function toOnboardingDto(r: OnboardingRequest): OnboardingRequestDto {
     status: r.status,
     publisherId: r.publisherId,
     decidedAt: r.decidedAt?.toISOString() ?? null,
+    reviewerNote: r.reviewerNote,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -148,6 +149,34 @@ export async function onboardingByToken(db: PrismaClient, token: string) {
 type Actor = Pick<AuditInput, "actorType" | "actorId">;
 
 /**
+ * Esito della decisione presa dalla dashboard, alla PEC dell'ente (con le stesse copie
+ * della conferma). Quando decide l'ente dal link nella PEC non serve: l'esito lo vede già.
+ */
+export function decisionMail(r: OnboardingRequest, decision: "APPROVED" | "REJECTED", note?: string | null) {
+  const approved = decision === "APPROVED";
+  const title = approved ? "Registrazione approvata" : "Registrazione non accolta";
+  const lines = [
+    `Gentile ${r.administration},`,
+    approved
+      ? `la richiesta di registrare ${r.codeHostingUrl} come strumento di code hosting della vostra Amministrazione sul portale Developers Italia è stata approvata.`
+      : `la richiesta di registrare ${r.codeHostingUrl} come strumento di code hosting della vostra Amministrazione sul portale Developers Italia è stata esaminata e non è stata accolta.`,
+    `La richiesta era stata effettuata dal referente ${r.contactName}.`,
+    ...(note ? [`Nota della redazione: ${note}`] : []),
+    approved
+      ? "Lo strumento di code hosting verrà incluso nelle prossime scansioni periodiche del catalogo. Saranno presi in considerazione solo i repository con un file publiccode.yml correttamente compilato."
+      : "Potete inviare una nuova richiesta dal form di onboarding. Per chiarimenti potete scrivere a contatti@developers.italia.it.",
+  ];
+  return {
+    to: r.pec!,
+    cc: process.env.EMAIL_ONBOARDING_CC || undefined,
+    bcc: process.env.EMAIL_ONBOARDING_BCC || undefined,
+    subject: `Developers Italia: ${title.toLowerCase()} per ${r.administration}`,
+    text: lines.join("\n\n"),
+    html: mailHtml(title, lines),
+  };
+}
+
+/**
  * Approva o rifiuta. All'approvazione, nella stessa transazione: publisher con
  * alternativeId = IPA creato, oppure aggiornato aggiungendo l'URL ai suoi code hosting.
  */
@@ -162,7 +191,7 @@ export async function decideOnboarding(
     // Cambio di stato condizionato: due decisioni in parallelo non passano entrambe.
     const { count } = await tx.onboardingRequest.updateMany({
       where: { id: request.id, status: "PENDING" },
-      data: { status: decision, decidedAt: new Date(), confirmTokenHash: null, confirmExpiresAt: null },
+      data: { status: decision, decidedAt: new Date(), confirmTokenHash: null, confirmExpiresAt: null, reviewerNote: note || null },
     });
     if (count === 0) throw new HttpError(409, "Conflict", "La richiesta è già stata gestita");
 
@@ -201,6 +230,16 @@ export async function decideOnboarding(
     });
     return tx.onboardingRequest.findUniqueOrThrow({ where: { id: request.id } });
   });
+
+  // La decisione è già salvata: un errore di invio non la annulla, resta nel log e nel registro.
+  if (actor.actorType !== "REQUESTER" && updated.pec) {
+    try {
+      await mailer.send(decisionMail(updated, decision, note));
+      await audit(db, { entityType: "onboarding_requests", entityId: updated.id, action: "email_sent", data: { to: updated.pec, decision } });
+    } catch (e) {
+      console.error(`onboarding ${updated.id}: email dell'esito non inviata`, e);
+    }
+  }
   return toOnboardingDto(updated);
 }
 

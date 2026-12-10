@@ -255,6 +255,8 @@ model OnboardingRequest {
   confirmExpiresAt DateTime?       @map("confirm_expires_at") @db.Timestamptz
   publisherId      String?         @map("publisher_id")
   decidedAt        DateTime?       @map("decided_at") @db.Timestamptz
+  /// Nota di chi ha deciso dalla dashboard, inviata alla PEC dell'ente con l'esito
+  reviewerNote     String?         @map("reviewer_note")
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz
 

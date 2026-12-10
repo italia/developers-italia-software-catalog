@@ -73,6 +73,21 @@ function OnboardingRequests() {
       { accessor: "contactName", label: "Referente", width: 160, cellRenderer: ({ row }) => <CopyCell value={row.contactName} label="il referente" /> },
       { accessor: "pec", label: "PEC", width: 200, cellRenderer: ({ row }) => <CopyCell value={row.pec} label="la PEC"><span className="truncate">{row.pec ?? "—"}</span></CopyCell> },
       { accessor: "status", label: "Stato", width: 110, cellRenderer: ({ row }) => <RequestStatusBadge status={row.status} /> },
+      {
+        accessor: "reviewerNote",
+        label: "Nota per l'ente",
+        width: 220,
+        cellRenderer: ({ row }) =>
+          row.reviewerNote ? (
+            <CopyCell value={row.reviewerNote} label="la nota">
+              <span className="truncate" title={row.reviewerNote}>
+                {row.reviewerNote}
+              </span>
+            </CopyCell>
+          ) : (
+            "—"
+          ),
+      },
       { accessor: "createdAt", label: "Ricevuta", width: 160, cellRenderer: ({ row }) => formatDate(row.createdAt) },
     ];
     if (isAdmin) {
@@ -101,7 +116,7 @@ function OnboardingRequests() {
     <>
       <p className="mb-4">
         Richieste dal form di onboarding. Di norma è l'ente a confermarle dal link ricevuto via PEC; qui si può decidere al suo posto, per
-        esempio se la PEC non arriva.
+        esempio se la PEC non arriva. In quel caso l'esito, con l'eventuale nota, viene inviato alla PEC dell'ente.
       </p>
       <DataTable
         columns={columns}
@@ -134,7 +149,12 @@ function OnboardingRequests() {
                 ? `${decision.row.codeHostingUrl} verrà aggiunto ai code hosting di ${decision.row.administration} (l'organizzazione viene creata se non esiste).`
                 : `La richiesta di ${decision.row.administration} per ${decision.row.codeHostingUrl} verrà chiusa senza modifiche al catalogo.`}
             </p>
-            <TextArea label="Nota (facoltativa)" rows={2} value={note} onChange={(e) => setNote(e.target.value)} className="max-w-none" />
+            <TextArea label="Nota per l'ente (facoltativa)" rows={2} value={note} onChange={(e) => setNote(e.target.value)} className="max-w-none" />
+            <p className="text-sm">
+              {decision.row.pec
+                ? `L'esito, con la nota, viene inviato alla PEC ${decision.row.pec}.`
+                : "La richiesta non ha una PEC (importata da onboarding-italia): l'esito non viene inviato."}
+            </p>
           </div>
         )}
       </ConfirmDialog>

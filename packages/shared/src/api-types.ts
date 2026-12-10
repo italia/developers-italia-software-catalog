@@ -91,6 +91,8 @@ export interface OnboardingRequestDto {
   status: RequestStatus;
   publisherId: string | null;
   decidedAt: string | null;
+  /** Nota di chi ha deciso dalla dashboard, inviata alla PEC con l'esito */
+  reviewerNote: string | null;
   createdAt: string;
   updatedAt: string;
 }
