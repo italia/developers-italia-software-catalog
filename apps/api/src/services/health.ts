@@ -69,7 +69,7 @@ export async function getHealth(db: PrismaClient, refresh = false): Promise<Heal
     run("indexer", "Indexer", async () => jobCheck(JOBS.indexer, last.get("indexer") ?? null, lastOk.get("indexer") ?? null)),
     run("ipa-sync", "Sync IndicePA", () => ipaCheck(db, last.get("ipa-sync") ?? null, lastOk.get("ipa-sync") ?? null)),
     run("smtp", "Email (SMTP)", smtpCheck),
-    run("github", "API di GitHub", githubCheck),
+    run("github", "API di GitHub", () => githubCheck(last.get("crawler") ?? null, lastOk.get("crawler") ?? null)),
   ]);
   const value: HealthDto = { level: worst(checks.map((c) => c.level)), checkedAt: new Date().toISOString(), checks };
   cache = { at: Date.now(), value };
@@ -121,16 +121,26 @@ async function opensearchCheck(db: PrismaClient): Promise<Check> {
   const levels: HealthLevel[] = [];
   const notes: string[] = [];
 
-  // Salute del cluster: serve un utente con cluster_monitor (l'utente dell'indexer ce l'ha).
-  const health = await opensearchFetch("/_cluster/health", true);
-  if (health.ok) {
-    const h = (await health.json()) as { status: "green" | "yellow" | "red"; number_of_nodes: number };
-    details.push({ label: "Cluster", value: `${h.status}, ${h.number_of_nodes} nodi` });
+  // Salute degli indici del catalogo (<alias>*). Il cluster può essere condiviso con
+  // altre applicazioni: il suo stato complessivo (per esempio yellow per le repliche
+  // non assegnabili di altri indici su un nodo solo) è un dettaglio, non lo stato del
+  // catalogo. Serve un utente con cluster_monitor (l'utente dell'indexer ce l'ha).
+  const [indices, cluster] = await Promise.all([
+    opensearchFetch(`/_cluster/health/${alias}*`, true),
+    opensearchFetch("/_cluster/health", true),
+  ]);
+  if (indices.ok) {
+    const h = (await indices.json()) as { status: "green" | "yellow" | "red" };
+    details.push({ label: "Indici del catalogo", value: h.status });
     levels.push(h.status === "green" ? "ok" : h.status === "yellow" ? "warn" : "error");
-    if (h.status !== "green") notes.push(`cluster ${h.status}`);
+    if (h.status !== "green") notes.push(`indici ${h.status}`);
   } else {
-    details.push({ label: "Cluster", value: `non leggibile (HTTP ${health.status})` });
+    details.push({ label: "Indici del catalogo", value: `non leggibili (HTTP ${indices.status})` });
     levels.push("unknown");
+  }
+  if (cluster.ok) {
+    const h = (await cluster.json()) as { status: string; number_of_nodes: number };
+    details.push({ label: "Cluster", value: `${h.status}, ${h.number_of_nodes} nodi` });
   }
 
   // Documenti nell'alias letto dal catalogo (ricerca anonima, come il catalogo).
@@ -175,7 +185,12 @@ interface JobConfig {
   /** Contatori che, se maggiori di zero, rendono lo stato "warn" */
   warnOn?: Record<string, string>;
   labels: Record<string, string>;
+  /** Valori registrati per altri controlli, non mostrati nei dettagli del job */
+  hidden?: string[];
 }
+
+/** Limiti delle API di GitHub che il crawler registra a fine giro (vedi githubCheck). */
+const GITHUB_STATS = ["githubAuth", "githubLimit", "githubRemaining", "githubReset"];
 
 export const JOBS = {
   crawler: {
@@ -194,6 +209,7 @@ export const JOBS = {
       fetchFailed: "File non scaricabili",
       upsertFailures: "Errori di scrittura",
     },
+    hidden: GITHUB_STATS,
   },
   indexer: {
     job: "indexer",
@@ -223,7 +239,10 @@ export function jobCheck(cfg: JobConfig, last: JobRun | null, lastOk: JobRun | n
   if (dto.durationMs !== null) details.push({ label: "Durata", value: formatDuration(dto.durationMs) });
   // Nell'ordine delle etichette (jsonb riordina le chiavi), poi eventuali contatori nuovi.
   const stats = dto.stats ?? {};
-  const keys = [...Object.keys(cfg.labels).filter((k) => k in stats), ...Object.keys(stats).filter((k) => !(k in cfg.labels))];
+  const keys = [
+    ...Object.keys(cfg.labels).filter((k) => k in stats),
+    ...Object.keys(stats).filter((k) => !(k in cfg.labels) && !cfg.hidden?.includes(k)),
+  ];
   for (const k of keys) details.push({ label: cfg.labels[k] ?? k, value: String(stats[k]) });
   if (lastOk && lastOk.id !== last.id) details.push({ label: "Ultima riuscita", value: formatDate(lastOk.startedAt) });
   const base = { details, lastRun: dto };
@@ -279,12 +298,44 @@ async function smtpCheck(): Promise<Check> {
   return { level: "ok", summary: "Il server risponde", details };
 }
 
-async function githubCheck(): Promise<Check> {
+const AUTH_LABELS: Record<string, string> = { app: "GitHub App", token: "token", anonymous: "nessuna (60 richieste/ora)" };
+
+/**
+ * Limiti delle API di GitHub. Con un GITHUB_TOKEN nell'API li legge subito; con la
+ * GitHub App la chiave privata resta al crawler, che a fine giro registra i limiti
+ * che vede (githubAuth, githubLimit, githubRemaining, githubReset): si mostrano quelli.
+ */
+export async function githubCheck(last: JobRun | null, lastOk: JobRun | null): Promise<Check> {
   const token = process.env.GITHUB_TOKEN;
-  if (!token) {
-    // Con la GitHub App la chiave privata resta al crawler: l'API non ha credenziali per leggere i limiti.
-    return { level: "unknown", summary: "GITHUB_TOKEN non impostato nell'API", details: [] };
+  if (token) return githubLiveCheck(token);
+
+  const run = [last, lastOk].find((r) => r?.stats && typeof r.stats === "object" && "githubAuth" in r.stats) ?? null;
+  if (!run) return { level: "unknown", summary: "Nessun dato: il crawler registra i limiti a fine giro", details: [] };
+  const stats = run.stats as Record<string, number | string>;
+  const auth = String(stats.githubAuth);
+  const details = [
+    { label: "Credenziali del crawler", value: AUTH_LABELS[auth] ?? auth },
+    { label: "Rilevati", value: formatDate(run.finishedAt ?? run.startedAt) },
+  ];
+  if (auth === "anonymous") {
+    return { level: "warn", summary: "Il crawler non ha credenziali: limite di 60 richieste/ora", details };
   }
+  const limit = Number(stats.githubLimit);
+  const remaining = Number(stats.githubRemaining);
+  if (!Number.isFinite(limit) || !Number.isFinite(remaining)) {
+    return { level: "unknown", summary: `${AUTH_LABELS[auth] ?? auth}: limiti non letti`, details };
+  }
+  details.push({ label: "Richieste rimaste", value: `${remaining} su ${limit}` });
+  if (stats.githubReset) details.push({ label: "Si azzera", value: formatDate(new Date(String(stats.githubReset))) });
+  const low = remaining < limit * 0.1;
+  return {
+    level: low ? "warn" : "ok",
+    summary: low ? "Limite quasi esaurito all'ultimo giro" : `${AUTH_LABELS[auth] ?? auth}, ${remaining} richieste rimaste all'ultimo giro`,
+    details,
+  };
+}
+
+async function githubLiveCheck(token: string): Promise<Check> {
   const res = await fetch("https://api.github.com/rate_limit", {
     headers: { Authorization: `Bearer ${token}`, "User-Agent": "developers-italia-software-catalog", Accept: "application/vnd.github+json" },
   });

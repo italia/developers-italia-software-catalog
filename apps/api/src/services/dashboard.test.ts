@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { JobRun } from "@sw-catalog/db";
-import { formatDuration, indexTimestamp, JOBS, jobCheck, worst } from "./health.ts";
+import { formatDuration, githubCheck, indexTimestamp, JOBS, jobCheck, worst } from "./health.ts";
 import { periodLabel, publiccodeFacts, toMatrix } from "./stats.ts";
 
 const HOUR = 3_600_000;
@@ -111,5 +111,31 @@ describe("stato degli strumenti", () => {
     const r = jobCheck(JOBS.crawler, partial, partial);
     expect(r.level).toBe("warn");
     expect(r.details.map((d) => d.label).slice(2)).toEqual(["Repository elaborati", "File non scaricabili"]);
+  });
+
+  test("job: i limiti di GitHub registrati dal crawler non compaiono tra i contatori", () => {
+    const r = jobCheck(JOBS.crawler, run({ stats: { processed: 10, githubAuth: "app", githubRemaining: 100 } }), null);
+    expect(r.details.map((d) => d.label).slice(2)).toEqual(["Repository elaborati"]);
+  });
+
+  test("GitHub: dai limiti registrati dal crawler, senza GITHUB_TOKEN nell'API", async () => {
+    delete process.env.GITHUB_TOKEN;
+    expect((await githubCheck(null, null)).level).toBe("unknown");
+    expect((await githubCheck(run({ stats: { processed: 1 } }), null)).level).toBe("unknown");
+
+    const app = run({ stats: { githubAuth: "app", githubLimit: 15000, githubRemaining: 14200, githubReset: "2026-12-10T10:00:00Z" } });
+    const ok = await githubCheck(app, app);
+    expect(ok.level).toBe("ok");
+    expect(ok.summary).toBe("GitHub App, 14200 richieste rimaste all'ultimo giro");
+    expect(ok.details.find((d) => d.label === "Richieste rimaste")?.value).toBe("14200 su 15000");
+
+    // Giro in corso (senza statistiche): si usa l'ultimo riuscito.
+    const running = run({ id: "r2", status: "RUNNING", finishedAt: null, stats: null });
+    expect((await githubCheck(running, app)).level).toBe("ok");
+
+    const low = run({ stats: { githubAuth: "app", githubLimit: 15000, githubRemaining: 100 } });
+    expect((await githubCheck(low, low)).level).toBe("warn");
+    const anon = run({ stats: { githubAuth: "anonymous" } });
+    expect((await githubCheck(anon, anon)).summary).toContain("60 richieste/ora");
   });
 });
