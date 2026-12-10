@@ -115,8 +115,8 @@ function OnboardingRequests() {
   return (
     <>
       <p className="mb-4">
-        Richieste dal form di onboarding. Di norma è l'ente a confermarle dal link ricevuto via PEC; qui si può decidere al suo posto, per
-        esempio se la PEC non arriva. In quel caso l'esito, con l'eventuale nota, viene inviato alla PEC dell'ente.
+        Richieste dal form di onboarding. I revisori di AgID le ricevono per email e le decidono dal link; qui si possono decidere anche dalla
+        dashboard, per esempio se il link è scaduto. L'esito, con l'eventuale nota, viene inviato alla PEC dell'ente.
       </p>
       <DataTable
         columns={columns}

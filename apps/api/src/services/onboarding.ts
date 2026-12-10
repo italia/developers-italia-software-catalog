@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { OnboardingRequest, PrismaClient } from "@sw-catalog/db";
+import type { IpaEntity, OnboardingRequest, PrismaClient } from "@sw-catalog/db";
 import { normalizeUrl, type OnboardingRequestDto } from "@sw-catalog/shared";
 import { type AuditInput, audit } from "../lib/audit.ts";
 import { env } from "../lib/env.ts";
@@ -8,9 +8,12 @@ import { HttpError } from "../lib/problem.ts";
 import { hashToken, newToken } from "../lib/session.ts";
 
 // Onboarding delle PA, flusso standard (sostituisce onboarding-italia, chiude S3, S4 e S5):
-// form → controllo IPA/PEC su ipa_entities → richiesta PENDING → email alla PEC con un
-// token monouso e una scadenza → l'ente conferma o rifiuta → publisher creato o aggiornato
-// nella stessa transazione del cambio di stato. Gli ADMIN possono decidere anche dalla dashboard.
+// form → controllo IPA/PEC su ipa_entities → richiesta PENDING → email ai revisori di AgID
+// (ONBOARDING_REVIEWER_EMAILS) con i dati della richiesta e un link con token monouso e
+// scadenza, e una ricevuta senza link alla PEC dell'ente → AgID approva o rifiuta dal link
+// (o un ADMIN dalla dashboard) → publisher creato o aggiornato nella stessa transazione del
+// cambio di stato → esito, con l'eventuale nota, alla PEC dell'ente. L'ente non può
+// approvare da sé la propria richiesta.
 
 export function toOnboardingDto(r: OnboardingRequest): OnboardingRequestDto {
   return {
@@ -60,28 +63,65 @@ export interface OnboardingInput {
   codeHostingUrl: string;
 }
 
-function confirmationMail(r: OnboardingRequest, token: string) {
-  const confirm = `${env.dashboardUrl()}/onboarding/conferma?token=${encodeURIComponent(token)}`;
-  const hours = env.onboardingTtlHours();
-  const intro = `ci è pervenuta la richiesta di aggiungere l'URL ${r.codeHostingUrl} al portale Developers Italia come strumento di code hosting ufficiale utilizzato dalla vostra Amministrazione per pubblicare il software a riuso (Linee guida per l'acquisizione e il riuso di software per le pubbliche amministrazioni, artt. 68 e 69 del Codice dell'Amministrazione Digitale).`;
+const copies = () => ({ cc: process.env.EMAIL_ONBOARDING_CC || undefined, bcc: process.env.EMAIL_ONBOARDING_BCC || undefined });
+
+const legalBasis =
+  "Linee guida per l'acquisizione e il riuso di software per le pubbliche amministrazioni, artt. 68 e 69 del Codice dell'Amministrazione Digitale";
+
+/** Email ai revisori di AgID: tutti i dati della richiesta e il link per decidere. */
+export function reviewMail(r: OnboardingRequest, entity: Pick<IpaEntity, "category" | "fiscalCode" | "website" | "city" | "region">, token: string, to: string[]) {
+  const link = `${env.dashboardUrl()}/onboarding/conferma?token=${encodeURIComponent(token)}`;
+  const days = Math.round(env.onboardingTtlHours() / 24);
+  const place = [entity.city, entity.region].filter(Boolean).join(", ");
+  const details: [string, string | null | undefined][] = [
+    ["Ente", `${r.administration} (codice IPA ${r.ipa})`],
+    ["Tipologia IndicePA", entity.category],
+    ["Codice fiscale", entity.fiscalCode],
+    ["Sede", place],
+    ["Sito istituzionale", entity.website],
+    ["PEC dell'ente", r.pec],
+    ["Referente", r.contactName],
+    ["Telefono del referente", r.contactPhone],
+    ["Code hosting", r.codeHostingUrl],
+    ["Ricevuta il", r.createdAt.toLocaleString("it-IT", { timeZone: "Europe/Rome" })],
+  ];
+  const lines = [
+    `È arrivata una richiesta di onboarding nel catalogo del software a riuso di Developers Italia (${legalBasis}).`,
+    ...details.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`),
+    `Verificate che il code hosting appartenga all'ente, poi approvate o rifiutate la richiesta dal link qui sotto, valido ${days} giorni. Potete aggiungere una nota, che l'ente riceverà con l'esito alla PEC. La richiesta è anche nella dashboard, tra le richieste di onboarding.`,
+  ];
+  return {
+    to: to.join(", "),
+    ...copies(),
+    subject: `Developers Italia: richiesta di onboarding di ${r.administration}`,
+    text: `${lines.join("\n\n")}\n\nApprova o rifiuta: ${link}`,
+    html: mailHtml("Nuova richiesta di onboarding", lines, [{ label: "Approva o rifiuta la richiesta", url: link }]),
+  };
+}
+
+/** Ricevuta alla PEC dell'ente: nessun link, la decisione spetta ad AgID. */
+export function receiptMail(r: OnboardingRequest) {
   const lines = [
     `Gentile ${r.administration},`,
-    intro,
-    `La richiesta è stata effettuata dal referente ${r.contactName}.`,
-    `Se la richiesta è corretta, confermate la registrazione con il link qui sotto entro ${hours} ore. Dalla stessa pagina potete anche rifiutarla.`,
-    "Una volta completata la procedura, lo strumento di code hosting verrà incluso nelle scansioni periodiche del catalogo di Developers Italia. Saranno presi in considerazione solo i repository con un file publiccode.yml correttamente compilato.",
+    `abbiamo ricevuto la richiesta di registrare ${r.codeHostingUrl} come strumento di code hosting della vostra Amministrazione sul portale Developers Italia, per pubblicare il software a riuso (${legalBasis}).`,
+    `La richiesta è stata effettuata dal referente ${r.contactName} ed è ora in verifica da parte di AgID. Riceverete l'esito a questo indirizzo.`,
+    "Se non riconoscete la richiesta, scrivete a contatti@developers.italia.it.",
   ];
   return {
     to: r.pec!,
-    cc: process.env.EMAIL_ONBOARDING_CC || undefined,
-    bcc: process.env.EMAIL_ONBOARDING_BCC || undefined,
-    subject: `Developers Italia: conferma della registrazione di ${r.administration}`,
-    text: `${lines.join("\n\n")}\n\nConferma o rifiuta: ${confirm}`,
-    html: mailHtml("Conferma la registrazione del code hosting", lines, [{ label: "Conferma o rifiuta la richiesta", url: confirm }]),
+    subject: `Developers Italia: richiesta di registrazione ricevuta per ${r.administration}`,
+    text: lines.join("\n\n"),
+    html: mailHtml("Richiesta ricevuta", lines),
   };
 }
 
 export async function createOnboardingRequest(db: PrismaClient, input: OnboardingInput): Promise<OnboardingRequestDto> {
+  const reviewers = env.onboardingReviewerEmails();
+  if (reviewers.length === 0) {
+    console.error("onboarding: ONBOARDING_REVIEWER_EMAILS non è impostata, la richiesta non può essere verificata");
+    throw new HttpError(503, "Service Unavailable", "L'onboarding non è al momento disponibile: riprova più tardi o scrivi a contatti@developers.italia.it");
+  }
+
   const entity = await db.ipaEntity.findFirst({ where: { ipa: { equals: input.ipa.trim(), mode: "insensitive" } } });
   if (!entity) throw new HttpError(422, "Unprocessable Entity", "Codice IPA non trovato in IndicePA");
 
@@ -106,7 +146,7 @@ export async function createOnboardingRequest(db: PrismaClient, input: Onboardin
   const token = newToken();
   const confirmExpiresAt = new Date(Date.now() + env.onboardingTtlHours() * 3_600_000);
 
-  // Una richiesta ancora in attesa per lo stesso ente e URL viene riusata: nuovo token, nuova email.
+  // Una richiesta ancora in attesa per lo stesso ente e URL viene riusata: nuovo token, nuove email.
   const pending = await db.onboardingRequest.findFirst({ where: { ipa: entity.ipa, codeHostingUrl: url, status: "PENDING" } });
   const request = await db.$transaction(async (tx) => {
     const data = {
@@ -123,35 +163,51 @@ export async function createOnboardingRequest(db: PrismaClient, input: Onboardin
     if (!pending) {
       await audit(tx, { entityType: "onboarding_requests", entityId: r.id, action: "created", actorType: "REQUESTER", actorId: r.contactName, toStatus: "PENDING" });
     }
-    await audit(tx, { entityType: "onboarding_requests", entityId: r.id, action: "email_sent", data: { to: pec, resent: Boolean(pending) } });
+    await audit(tx, { entityType: "onboarding_requests", entityId: r.id, action: "email_sent", data: { to: reviewers, receipt: pec, resent: Boolean(pending) } });
     return r;
   });
 
-  await mailer.send(confirmationMail(request, token));
+  await mailer.send(reviewMail(request, entity, token, reviewers));
+  // La ricevuta è un di più: se non parte, la richiesta resta comunque in verifica.
+  try {
+    await mailer.send(receiptMail(request));
+  } catch (e) {
+    console.error(`onboarding ${request.id}: ricevuta alla PEC non inviata`, e);
+  }
   return toOnboardingDto(request);
 }
 
 async function byToken(db: PrismaClient, token: string) {
-  const r = await db.onboardingRequest.findUnique({ where: { confirmTokenHash: hashToken(token) } });
+  const r = await db.onboardingRequest.findUnique({ where: { confirmTokenHash: hashToken(token) }, include: { entity: true } });
   if (!r || r.status !== "PENDING") throw new HttpError(404, "Not Found", "Richiesta non trovata o già gestita");
   if (r.confirmExpiresAt && r.confirmExpiresAt <= new Date()) {
-    throw new HttpError(410, "Gone", "Il link è scaduto: invia di nuovo la richiesta dal form di onboarding");
+    throw new HttpError(410, "Gone", "Il link è scaduto: la richiesta si può ancora decidere dalla dashboard");
   }
   return r;
 }
 
-/** Dati che l'ente vede prima di confermare, dal link nella PEC. */
+/** Dati che i revisori vedono prima di decidere, dal link nell'email. */
 export async function onboardingByToken(db: PrismaClient, token: string) {
   const r = await byToken(db, token);
-  return { administration: r.administration, ipa: r.ipa, codeHostingUrl: r.codeHostingUrl, contactName: r.contactName, createdAt: r.createdAt.toISOString() };
+  return {
+    administration: r.administration,
+    ipa: r.ipa,
+    pec: r.pec,
+    codeHostingUrl: r.codeHostingUrl,
+    contactName: r.contactName,
+    contactPhone: r.contactPhone,
+    category: r.entity?.category ?? null,
+    fiscalCode: r.entity?.fiscalCode ?? null,
+    website: r.entity?.website ?? null,
+    city: r.entity?.city ?? null,
+    region: r.entity?.region ?? null,
+    createdAt: r.createdAt.toISOString(),
+  };
 }
 
 type Actor = Pick<AuditInput, "actorType" | "actorId">;
 
-/**
- * Esito della decisione presa dalla dashboard, alla PEC dell'ente (con le stesse copie
- * della conferma). Quando decide l'ente dal link nella PEC non serve: l'esito lo vede già.
- */
+/** Esito della decisione, con l'eventuale nota dei revisori, alla PEC dell'ente. */
 export function decisionMail(r: OnboardingRequest, decision: "APPROVED" | "REJECTED", note?: string | null) {
   const approved = decision === "APPROVED";
   const title = approved ? "Registrazione approvata" : "Registrazione non accolta";
@@ -168,8 +224,7 @@ export function decisionMail(r: OnboardingRequest, decision: "APPROVED" | "REJEC
   ];
   return {
     to: r.pec!,
-    cc: process.env.EMAIL_ONBOARDING_CC || undefined,
-    bcc: process.env.EMAIL_ONBOARDING_BCC || undefined,
+    ...copies(),
     subject: `Developers Italia: ${title.toLowerCase()} per ${r.administration}`,
     text: lines.join("\n\n"),
     html: mailHtml(title, lines),
@@ -232,7 +287,7 @@ export async function decideOnboarding(
   });
 
   // La decisione è già salvata: un errore di invio non la annulla, resta nel log e nel registro.
-  if (actor.actorType !== "REQUESTER" && updated.pec) {
+  if (updated.pec) {
     try {
       await mailer.send(decisionMail(updated, decision, note));
       await audit(db, { entityType: "onboarding_requests", entityId: updated.id, action: "email_sent", data: { to: updated.pec, decision } });
@@ -243,8 +298,8 @@ export async function decideOnboarding(
   return toOnboardingDto(updated);
 }
 
-/** Decisione dell'ente dal link nella PEC. */
-export async function decideByToken(db: PrismaClient, token: string, decision: "APPROVED" | "REJECTED") {
+/** Decisione dei revisori di AgID dal link nell'email (senza login: il token è la prova). */
+export async function decideByToken(db: PrismaClient, token: string, decision: "APPROVED" | "REJECTED", note?: string) {
   const r = await byToken(db, token);
-  return decideOnboarding(db, r, decision, { actorType: "REQUESTER", actorId: r.pec });
+  return decideOnboarding(db, r, decision, { actorType: "REVIEWER", actorId: "link nell'email ai revisori" }, note);
 }

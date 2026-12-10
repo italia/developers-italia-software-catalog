@@ -6,14 +6,14 @@ import { IpaSearch } from "../../components/IpaSearch.tsx";
 import { api, type IpaEntityDto, type OnboardingRequestDto } from "../../lib/api.ts";
 
 const steps = [
-  ["Cerca l'ente", "Scegli la tua amministrazione dall'anagrafica IndicePA e la PEC a cui inviare la conferma."],
+  ["Cerca l'ente", "Scegli la tua amministrazione dall'anagrafica IndicePA e la PEC a cui inviare le comunicazioni."],
   ["Indica il code hosting", "L'URL dell'organizzazione su GitHub, GitLab o Bitbucket che ospita i repository dell'ente."],
-  ["Conferma dalla PEC", "Ricevi alla PEC dell'ente un link per confermare: solo allora il code hosting entra nel catalogo."],
+  ["Verifica di AgID", "AgID verifica la richiesta e invia l'esito alla PEC dell'ente: solo se approvata il code hosting entra nel catalogo."],
 ] as const;
 
 /**
  * Home pubblica: onboarding delle PA, flusso standard (sostituisce onboarding.developers.italia.it).
- * La richiesta viene verificata con un link inviato alla PEC dell'ente in IndicePA.
+ * La richiesta viene verificata dai revisori di AgID; l'ente riceve alla PEC una ricevuta e poi l'esito.
  */
 export function Home() {
   const [entity, setEntity] = useState<IpaEntityDto | null>(null);
@@ -89,12 +89,11 @@ export function Home() {
         {sent ? (
           <div role="status" className="ita-callout ita-callout-success">
             <p className="ita-callout-title flex items-center gap-2">
-              <Icon name="it-mail" /> Controlla la PEC dell'ente
+              <Icon name="it-mail" /> Richiesta inviata
             </p>
             <p>
-              Abbiamo inviato a <strong>{sent.pec}</strong> un link per confermare la registrazione di{" "}
-              <strong>{sent.codeHostingUrl}</strong> per {sent.administration}. Il link vale 72 ore; se non arriva puoi inviare di nuovo
-              la richiesta.
+              La richiesta di registrare <strong>{sent.codeHostingUrl}</strong> per {sent.administration} è in verifica da parte di AgID.
+              Abbiamo inviato una ricevuta a <strong>{sent.pec}</strong>; allo stesso indirizzo arriverà l'esito.
             </p>
             <button type="button" className="ita-btn ita-btn-outline ita-btn-primary ita-btn-xs mt-4" onClick={() => setSent(null)}>
               Nuova richiesta
@@ -111,11 +110,11 @@ export function Home() {
 
             {entity && (
               <SelectField
-                label="PEC a cui inviare la conferma"
+                label="PEC dell'ente per le comunicazioni"
                 required
                 value={pec}
                 onChange={(e) => setPec(e.target.value)}
-                hint="Le PEC pubblicate dall'ente in IndicePA. Chi la riceve deve poter confermare la richiesta per conto dell'ente."
+                hint="Le PEC pubblicate dall'ente in IndicePA: riceve la ricevuta della richiesta e l'esito della verifica."
                 className="max-w-none"
               >
                 <option value="">— scegli —</option>
@@ -138,7 +137,7 @@ export function Home() {
               autoComplete="name"
               value={contactName}
               onChange={(e) => setContactName(e.target.value)}
-              hint="La persona che fa la richiesta: il nome compare nell'email inviata alla PEC."
+              hint="La persona che fa la richiesta: il nome compare nelle email inviate ad AgID e alla PEC dell'ente."
             />
             <TextField
               label="Telefono del referente"

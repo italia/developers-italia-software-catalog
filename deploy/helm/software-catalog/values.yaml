@@ -36,6 +36,11 @@ config:
   emailFrom: no-reply@developers.italia.it
   # Solo per test: tutte le email (anche le PEC dell'onboarding) a questo indirizzo.
   emailOverrideRecipient: ""
+  # Revisori di AgID che ricevono le richieste di onboarding e le decidono dal link
+  # (separati da virgola). Obbligatorio: senza, il form di onboarding risponde 503.
+  onboardingReviewerEmails: ""
+  # Validità del link inviato ai revisori, in ore (720 = 30 giorni)
+  onboardingConfirmTtlHours: "720"
   emailOnboardingCc: ""
   emailOnboardingBcc: ""
   smtp:

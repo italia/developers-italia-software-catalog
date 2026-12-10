@@ -11,8 +11,8 @@ bun run dev:dashboard    # http://localhost:5173
 
 | Percorso | |
 |---|---|
-| `/` | **Onboarding delle PA** (flusso standard): ricerca dell'ente nell'anagrafica IndicePA (`bun run ipa:sync`), scelta di una sua PEC, referente, URL dell'organizzazione di code hosting. La richiesta resta `PENDING` finché l'ente non la conferma dal link inviato alla PEC |
-| `/onboarding/conferma?token=…` | Aperta dal link nella PEC: l'ente conferma (publisher creato o aggiornato con il nuovo code hosting, nella stessa transazione) o rifiuta |
+| `/` | **Onboarding delle PA** (flusso standard): ricerca dell'ente nell'anagrafica IndicePA (`bun run ipa:sync`), scelta di una sua PEC, referente, URL dell'organizzazione di code hosting. La richiesta resta `PENDING` finché i revisori di AgID (`ONBOARDING_REVIEWER_EMAILS`) non la decidono; l'ente riceve alla PEC una ricevuta, senza link, e poi l'esito |
+| `/onboarding/conferma?token=…` | Aperta dal link nell'email ai revisori di AgID (senza login, token monouso con scadenza): vedono tutti i dati della richiesta e dell'ente, approvano (publisher creato o aggiornato con il nuovo code hosting, nella stessa transazione) o rifiutano, con una nota facoltativa che l'ente riceve con l'esito alla PEC |
 | `/terze-parti` | **Richiesta di un software di terze parti** (sostituisce la issue template `add_new_software`): URL del repository con controllo immediato del `publiccode.yml`, le tre dichiarazioni, email del richiedente |
 | `/accesso`, `/accesso/verifica` | Accesso con magic link. La pagina di verifica chiede un clic: un GET che consuma il token verrebbe bruciato dai sistemi che aprono in anticipo i link delle email |
 

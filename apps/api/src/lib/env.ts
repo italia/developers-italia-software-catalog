@@ -14,7 +14,10 @@ export const env = {
   adminEmails: () => list("DASHBOARD_ADMIN_EMAILS"),
   magicLinkTtlMinutes: () => Number(process.env.MAGIC_LINK_TTL_MINUTES ?? 15),
   sessionTtlHours: () => Number(process.env.SESSION_TTL_HOURS ?? 8),
-  onboardingTtlHours: () => Number(process.env.ONBOARDING_CONFIRM_TTL_HOURS ?? 72),
+  /** Validità del link inviato ai revisori di AgID (30 giorni se non impostata) */
+  onboardingTtlHours: () => Number(process.env.ONBOARDING_CONFIRM_TTL_HOURS ?? 720),
+  /** Revisori di AgID che ricevono le richieste di onboarding e decidono */
+  onboardingReviewerEmails: () => list("ONBOARDING_REVIEWER_EMAILS"),
 };
 
 /**

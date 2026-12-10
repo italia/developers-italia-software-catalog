@@ -250,12 +250,12 @@ model OnboardingRequest {
   status           RequestStatus   @default(PENDING)
   /// Esito della verifica dell'org GitHub del fast onboarding di onboarding-italia (solo richieste importate: il fast onboarding non è stato riportato)
   verification     Json?           @db.JsonB
-  /// Hash del token di conferma inviato via PEC (monouso, con scadenza)
+  /// Hash del token del link inviato ai revisori di AgID (monouso, con scadenza)
   confirmTokenHash String?         @unique @map("confirm_token_hash")
   confirmExpiresAt DateTime?       @map("confirm_expires_at") @db.Timestamptz
   publisherId      String?         @map("publisher_id")
   decidedAt        DateTime?       @map("decided_at") @db.Timestamptz
-  /// Nota di chi ha deciso dalla dashboard, inviata alla PEC dell'ente con l'esito
+  /// Nota di chi ha deciso (revisori di AgID), inviata alla PEC dell'ente con l'esito
   reviewerNote     String?         @map("reviewer_note")
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz
@@ -321,8 +321,10 @@ enum ActorType {
   SYSTEM
   /// operatore loggato nella dashboard
   DASHBOARD_USER
-  /// chi ha fatto la richiesta (es. l'ente che conferma dal link nella PEC)
+  /// chi ha fatto la richiesta (es. il referente che compila il form di onboarding)
   REQUESTER
+  /// revisori di AgID che decidono un onboarding dal link ricevuto per email, senza login
+  REVIEWER
   /// evento arrivato da un webhook GitHub
   GITHUB
 

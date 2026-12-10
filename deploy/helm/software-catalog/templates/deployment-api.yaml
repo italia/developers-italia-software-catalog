@@ -54,6 +54,10 @@ spec:
             - name: EMAIL_OVERRIDE_RECIPIENT
               value: {{ . | quote }}
             {{- end }}
+            - name: ONBOARDING_REVIEWER_EMAILS
+              value: {{ .onboardingReviewerEmails | quote }}
+            - name: ONBOARDING_CONFIRM_TTL_HOURS
+              value: {{ .onboardingConfirmTtlHours | quote }}
             {{- with .emailOnboardingCc }}
             - name: EMAIL_ONBOARDING_CC
               value: {{ . | quote }}

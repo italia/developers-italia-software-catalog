@@ -50,7 +50,7 @@ onboarding.post("/", rateLimit("onboarding-ip", 10, 60 * 60_000), validate("json
   return c.json(await createOnboardingRequest(getDb(), input), 201);
 });
 
-/** Riepilogo per la pagina di conferma aperta dal link nella PEC. */
+/** Riepilogo per la pagina aperta dai revisori di AgID dal link nell'email. */
 onboarding.get("/confirm", rateLimit("onboarding-confirm", 60, 15 * 60_000), validate("query", token), async (c) => {
   return c.json(await onboardingByToken(getDb(), c.req.valid("query").token));
 });
@@ -58,10 +58,10 @@ onboarding.get("/confirm", rateLimit("onboarding-confirm", 60, 15 * 60_000), val
 onboarding.post(
   "/confirm",
   rateLimit("onboarding-confirm", 60, 15 * 60_000),
-  validate("json", token.extend({ decision: z.enum(["confirm", "reject"]) })),
+  validate("json", token.extend({ decision: z.enum(["confirm", "reject"]), note: z.string().trim().max(2000).optional() })),
   async (c) => {
-    const { token, decision } = c.req.valid("json");
-    const r = await decideByToken(getDb(), token, decision === "confirm" ? "APPROVED" : "REJECTED");
+    const { token, decision, note } = c.req.valid("json");
+    const r = await decideByToken(getDb(), token, decision === "confirm" ? "APPROVED" : "REJECTED", note);
     return c.json({ status: r.status });
   },
 );
