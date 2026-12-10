@@ -175,6 +175,12 @@ API_BEARER_TOKEN: {{ required "secrets.apiBearerToken è obbligatorio" .Values.s
 {{ $k }}: {{ $v | quote }}
 {{- end }}
 {{- end }}
+{{- /* toJson e non quote: la chiave privata è su più righe */}}
+{{- range $k, $v := dict "GITHUB_APP_ID" .Values.secrets.githubApp.id "GITHUB_APP_INSTALLATION_ID" .Values.secrets.githubApp.installationId "GITHUB_APP_PRIVATE_KEY" .Values.secrets.githubApp.privateKey }}
+{{- if $v }}
+{{ $k }}: {{ $v | toString | toJson }}
+{{- end }}
+{{- end }}
 {{- range $k, $v := .Values.secrets.extra }}
 {{ $k }}: {{ $v | quote }}
 {{- end }}

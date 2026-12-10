@@ -91,6 +91,15 @@ secrets:
   opensearchIndexerPassword: ""
   # crawler (e controllo di GitHub nello stato): senza, 60 richieste l'ora
   githubToken: ""
+  # GitHub App del crawler, al posto di githubToken: token di installazione da
+  # un'ora con un limite di richieste proprio. Permessi Contents e Metadata in
+  # lettura; i repository pubblici si leggono anche fuori dall'installazione.
+  # installationId serve solo se l'App ha più installazioni. Con existingSecret:
+  # chiavi GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY.
+  githubApp:
+    id: ""
+    installationId: ""
+    privateKey: ""
   gitlabToken: ""
   giteaToken: ""
   extra: {}

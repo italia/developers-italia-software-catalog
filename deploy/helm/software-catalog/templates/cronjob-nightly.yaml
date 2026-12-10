@@ -54,6 +54,9 @@ spec:
                   value: nightly
                 {{- include "sc.secretEnv" (dict "ctx" . "name" "API_BEARER_TOKEN" "key" "API_BEARER_TOKEN") | nindent 16 }}
                 {{- include "sc.secretEnv" (dict "ctx" . "name" "GITHUB_TOKEN" "key" "GITHUB_TOKEN" "optional" true) | nindent 16 }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "GITHUB_APP_ID" "key" "GITHUB_APP_ID" "optional" true) | nindent 16 }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "GITHUB_APP_INSTALLATION_ID" "key" "GITHUB_APP_INSTALLATION_ID" "optional" true) | nindent 16 }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "GITHUB_APP_PRIVATE_KEY" "key" "GITHUB_APP_PRIVATE_KEY" "optional" true) | nindent 16 }}
                 {{- include "sc.secretEnv" (dict "ctx" . "name" "GITLAB_TOKEN" "key" "GITLAB_TOKEN" "optional" true) | nindent 16 }}
                 {{- include "sc.secretEnv" (dict "ctx" . "name" "GITEA_TOKEN" "key" "GITEA_TOKEN" "optional" true) | nindent 16 }}
                 {{- include "sc.commonEnv" . | nindent 16 }}

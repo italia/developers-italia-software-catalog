@@ -10,6 +10,7 @@ import { type JobName, startJobRun } from "@sw-catalog/shared";
 import { api } from "./api.ts";
 import { config } from "./config.ts";
 import { Crawler, toPublisher } from "./crawler.ts";
+import { githubAuth } from "./github-auth.ts";
 import type { Publisher } from "./types.ts";
 
 const { values: opts, positionals } = parseArgs({
@@ -23,7 +24,9 @@ const { values: opts, positionals } = parseArgs({
 const [command, ...args] = positionals;
 const dryRun = opts["dry-run"] ?? false;
 
-if (!config.githubToken) console.warn("GITHUB_TOKEN non impostato: le API di GitHub hanno un limite di 60 richieste/ora");
+if (githubAuth.mode === "anonymous") {
+  console.warn("Né GITHUB_APP_ID né GITHUB_TOKEN impostati: le API di GitHub hanno un limite di 60 richieste/ora");
+}
 if (!dryRun && !config.apiToken) {
   console.error("API_BEARER_TOKEN non impostato: serve per scrivere nell'API (oppure usa --dry-run)");
   process.exit(1);
