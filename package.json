@@ -37,7 +37,8 @@
     "typecheck": "bun run --filter '*' typecheck",
     "test": "bun run --filter '*' test",
     "mail:test": "bun --env-file=.env scripts/mail-test.ts",
-    "ipa:sync": "bun --env-file=.env apps/api/src/jobs/sync-ipa.ts"
+    "ipa:sync": "bun --env-file=.env apps/api/src/jobs/sync-ipa.ts",
+    "issues:sync": "bun --env-file=.env apps/api/src/jobs/sync-github-issues.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

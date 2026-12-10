@@ -20,7 +20,10 @@ PostgreSQL e OpenSearch sono esterni.
 | | `/v2` | API (il cookie di sessione vale solo su questo host) |
 
 CronJob: `nightly` (crawl in un initContainer, poi indicizzazione con swap
-dell'alias, come `.github/workflows/nightly.yml`) e `sync-ipa` (settimanale).
+dell'alias, come `.github/workflows/nightly.yml`), `sync-ipa` (settimanale) e
+`sync-issues` (ogni ora: issue GitHub della template `add_new_software.yaml` nella
+coda delle richieste di terze parti; repository in `syncIssues.repos`, token
+facoltativo in `secrets.githubIssuesToken`).
 Le migrazioni e i vocabolari controllati girano in un Job hook
 pre-install/pre-upgrade.
 
@@ -72,6 +75,7 @@ e software dall'API v1 attuale) in un pod con l'immagine, poi il primo giro:
 
 ```bash
 kubectl -n <ns> create job --from=cronjob/<release>-sync-ipa sync-ipa-manuale
+kubectl -n <ns> create job --from=cronjob/<release>-sync-issues sync-issues-manuale
 kubectl -n <ns> create job --from=cronjob/<release>-nightly nightly-manuale
 ```
 

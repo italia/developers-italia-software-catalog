@@ -153,6 +153,7 @@ const JOB_LABEL: Record<string, string> = {
   "crawler-software": "Crawler (singolo software)",
   indexer: "Indexer",
   "ipa-sync": "Sync IndicePA",
+  "github-issues": "Issue GitHub",
 };
 const RUN_STATUS: Record<JobRunDto["status"], { label: string; badge: string }> = {
   RUNNING: { label: "In corso", badge: "ita-badge-primary" },

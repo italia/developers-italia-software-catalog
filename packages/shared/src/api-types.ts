@@ -142,7 +142,7 @@ export interface ThirdPartyRequestDto {
 // Cruscotto: esecuzioni dei job, stato degli strumenti, statistiche
 // ---------------------------------------------------------------------------
 
-export const JOB_NAMES = ["crawler", "crawler-software", "indexer", "ipa-sync"] as const;
+export const JOB_NAMES = ["crawler", "crawler-software", "indexer", "ipa-sync", "github-issues"] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 export type JobStatus = "RUNNING" | "SUCCEEDED" | "FAILED";
 

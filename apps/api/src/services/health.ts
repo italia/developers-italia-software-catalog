@@ -57,7 +57,7 @@ export const worst = (levels: HealthLevel[]): HealthLevel =>
 
 export async function getHealth(db: PrismaClient, refresh = false): Promise<HealthDto> {
   if (!refresh && cache && Date.now() - cache.at < CACHE_MS) return cache.value;
-  const jobs = ["crawler", "indexer", "ipa-sync"] as const;
+  const jobs = ["crawler", "indexer", "ipa-sync", "github-issues"] as const;
   const [last, lastOk] = await Promise.all([lastRuns(db, jobs), lastSuccessfulRuns(db, jobs)]).catch(
     () => [new Map(), new Map()] as const,
   );
@@ -68,6 +68,7 @@ export async function getHealth(db: PrismaClient, refresh = false): Promise<Heal
     run("crawler", "Crawler", async () => jobCheck(JOBS.crawler, last.get("crawler") ?? null, lastOk.get("crawler") ?? null)),
     run("indexer", "Indexer", async () => jobCheck(JOBS.indexer, last.get("indexer") ?? null, lastOk.get("indexer") ?? null)),
     run("ipa-sync", "Sync IndicePA", () => ipaCheck(db, last.get("ipa-sync") ?? null, lastOk.get("ipa-sync") ?? null)),
+    run("github-issues", "Issue GitHub", async () => jobCheck(JOBS["github-issues"], last.get("github-issues") ?? null, lastOk.get("github-issues") ?? null)),
     run("smtp", "Email (SMTP)", smtpCheck),
     run("github", "API di GitHub", () => githubCheck(last.get("crawler") ?? null, lastOk.get("crawler") ?? null)),
   ]);
@@ -229,6 +230,21 @@ export const JOBS = {
     maxAgeHours: 24 * 8,
     maxRunHours: 1,
     labels: { upserted: "Enti aggiornati", removed: "Enti rimossi" },
+  },
+  "github-issues": {
+    job: "github-issues",
+    // Gira ogni ora: oltre mezza giornata senza un giro riuscito qualcosa non va.
+    maxAgeHours: 12,
+    maxRunHours: 1,
+    labels: {
+      read: "Issue lette",
+      created: "Richieste nuove",
+      updated: "Richieste aggiornate",
+      closed: "Chiuse su GitHub",
+      unchanged: "Senza modifiche",
+      skipped: "Non dalla template",
+      repos: "Repository",
+    },
   },
 } satisfies Record<string, JobConfig>;
 

@@ -1,0 +1,74 @@
+{{- if .Values.syncIssues.enabled }}
+# Issue GitHub della template add_new_software.yaml nella coda delle richieste di
+# terze parti, direttamente nel database (sola lettura su GitHub).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "sync-issues") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sync-issues
+spec:
+  schedule: {{ .Values.syncIssues.schedule | quote }}
+  {{- with .Values.syncIssues.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  suspend: {{ .Values.syncIssues.suspend }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1200
+      # Un pod interrotto da fuori (drain, scale-down, nodo spot) non conta
+      # come tentativo: il Job ne crea un altro. Un errore del giro invece sì.
+      podFailurePolicy:
+        rules:
+          - action: Ignore
+            onPodConditions:
+              - type: DisruptionTarget
+                status: "True"
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: {{ include "sc.name" . }}
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/component: sync-issues
+          annotations:
+            checksum/secret: {{ include "sc.secretChecksum" . | quote }}
+            # Il cluster autoscaler non spegne il nodo mentre il giro è in corso.
+            cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+        spec:
+          serviceAccountName: {{ include "sc.fullname" . }}
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            {{- include "sc.podSecurityContext" . | nindent 12 }}
+          {{- include "sc.scheduling" . | nindent 10 }}
+          containers:
+            - name: sync-issues
+              image: {{ include "sc.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["bun", "apps/api/src/jobs/sync-github-issues.ts"]
+              env:
+                - name: JOB_TRIGGER
+                  value: scheduled
+                - name: GITHUB_ISSUES_REPOS
+                  value: {{ .Values.syncIssues.repos | quote }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "GITHUB_ISSUES_TOKEN" "key" "GITHUB_ISSUES_TOKEN" "optional" true) | nindent 16 }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "GITHUB_TOKEN" "key" "GITHUB_TOKEN" "optional" true) | nindent 16 }}
+                {{- include "sc.secretEnv" (dict "ctx" . "name" "DATABASE_URL" "key" "DATABASE_URL") | nindent 16 }}
+                {{- include "sc.commonEnv" . | nindent 16 }}
+              securityContext:
+                {{- include "sc.securityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.syncIssues.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "sc.tmpMount" . | nindent 16 }}
+                {{- include "sc.secretsStoreMount" . | nindent 16 }}
+          volumes:
+            {{- include "sc.tmpVolume" . | nindent 12 }}
+            {{- include "sc.secretsStoreVolume" . | nindent 12 }}
+{{- end }}

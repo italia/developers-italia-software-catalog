@@ -175,6 +175,31 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+{{- if .Values.syncIssues.enabled }}
+---
+# 6b. Issue GitHub: PostgreSQL e HTTPS su Internet (api.github.com e i file
+# publiccode.yml dei repository segnalati).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc.componentName" (dict "ctx" . "component" "sync-issues") }}
+  labels:
+    {{- include "sc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: sync-issues
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "sc.np.dns" . | nindent 4 }}
+    {{- include "sc.np.postgres" . | nindent 4 }}
+    - to:
+        {{- include "sc.np.internet" . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
 ---
 # 7. Job di migrate: solo PostgreSQL.
 apiVersion: networking.k8s.io/v1

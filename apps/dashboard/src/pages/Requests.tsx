@@ -255,7 +255,7 @@ function ThirdPartyRequests() {
   const r = decision?.row;
   return (
     <>
-      <p className="mb-4">Richieste di inserimento di software open source di terze parti, dal form pubblico e (in futuro) dalle issue GitHub.</p>
+      <p className="mb-4">Richieste di inserimento di software open source di terze parti, dal form pubblico e dalle issue GitHub della template add_new_software (lette ogni ora).</p>
       <DataTable
         columns={columns}
         page={list.data}

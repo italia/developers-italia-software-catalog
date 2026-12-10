@@ -91,6 +91,7 @@ Note:
 | `bun run mcp:eval [--json] [--min-pass N]` | valutazione della ricerca del server MCP sui casi di `apps/mcp/eval/cases.json` (serve l'API avviata) |
 | `bun run db:studio` / `db:studio:stop` | avvia / ferma Prisma Studio nel compose: tabelle e valori del database su http://localhost:5555 |
 | `bun run infra:mail` / `infra:mail:stop` | avvia / ferma Mailpit (SMTP `localhost:1025`, UI http://localhost:8025); i messaggi restano dopo un riavvio |
+| `bun run issues:sync [--all]` | issue GitHub della template `add_new_software.yaml` (`GITHUB_ISSUES_REPOS`, default `italia/catalogo-software`) nella coda delle richieste di terze parti; senza `--all` solo quelle cambiate dall'ultimo giro riuscito (il primo giro le legge tutte, chiuse comprese) |
 | `bun run mail:test [--to indirizzo]` | invia un'email di prova con la configurazione `SMTP_*` del `.env` e controlla che sia arrivata in Mailpit |
 
 ## CI e giro notturno

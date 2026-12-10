@@ -78,8 +78,8 @@ opensearch:
 # Valori sensibili: finiscono in un Secret del chart, oppure si indica un
 # Secret esistente con le stesse chiavi (secrets.existingSecret):
 # DATABASE_URL, API_TOKENS, API_BEARER_TOKEN, e i facoltativi SMTP_PASSWORD,
-# OPENSEARCH_API_PASS, OPENSEARCH_INDEXER_PASS, GITHUB_TOKEN, GITLAB_TOKEN,
-# GITEA_TOKEN.
+# OPENSEARCH_API_PASS, OPENSEARCH_INDEXER_PASS, GITHUB_TOKEN, GITHUB_ISSUES_TOKEN,
+# GITLAB_TOKEN, GITEA_TOKEN.
 secrets:
   existingSecret: ""
   # SecretProviderClass (driver Secrets Store CSI, es. Azure Key Vault) che
@@ -106,6 +106,11 @@ secrets:
     id: ""
     installationId: ""
     privateKey: ""
+  # Lettura delle issue della template add_new_software (syncIssues). Facoltativo:
+  # senza si usa githubToken, e senza nessuno dei due 60 richieste l'ora (bastano
+  # per un giro orario). Per commentare e chiudere le issue servirà il permesso
+  # Issues in scrittura sui repository di syncIssues.repos.
+  githubIssuesToken: ""
   gitlabToken: ""
   giteaToken: ""
   extra: {}
@@ -186,6 +191,24 @@ nightly:
     limits:
       cpu: "1"
       memory: 1Gi
+
+# Issue GitHub della template add_new_software.yaml censite nella coda delle
+# richieste di terze parti della dashboard (sola lettura). Ogni ora; il primo giro
+# importa anche le issue chiuse, come storico.
+syncIssues:
+  enabled: true
+  schedule: "17 * * * *"
+  timeZone: Europe/Rome
+  suspend: false
+  # repository owner/nome, separati da virgola
+  repos: italia/catalogo-software
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
 # Sincronizzazione delle amministrazioni da IndicePA: almeno una volta a
 # settimana (lo stato in dashboard la segnala in ritardo dopo 8 giorni).
