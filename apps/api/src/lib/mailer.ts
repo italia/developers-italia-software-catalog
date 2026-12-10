@@ -23,6 +23,19 @@ export interface Mail {
   html: string;
   cc?: string;
   bcc?: string;
+  /** Va sempre a `to`, anche con EMAIL_OVERRIDE_RECIPIENT: per il magic link, che parte solo verso indirizzi ammessi alla dashboard. */
+  direct?: boolean;
+}
+
+/** Destinatari e oggetto effettivi: EMAIL_OVERRIDE_RECIPIENT (solo sviluppo/staging) reindirizza tutto, copie comprese, tranne le email `direct`. */
+export function addressing(mail: Mail) {
+  const override = mail.direct ? "" : process.env.EMAIL_OVERRIDE_RECIPIENT;
+  return {
+    to: override || mail.to,
+    cc: override ? undefined : mail.cc,
+    bcc: override ? undefined : mail.bcc,
+    subject: override ? `[per ${mail.to}] ${mail.subject}` : mail.subject,
+  };
 }
 
 /** Sostituibile nei test. */
@@ -34,14 +47,9 @@ export const mailer = {
   },
 
   async send(mail: Mail) {
-    // EMAIL_OVERRIDE_RECIPIENT (solo sviluppo/staging) reindirizza tutto, copie comprese.
-    const override = process.env.EMAIL_OVERRIDE_RECIPIENT;
     await transport().sendMail({
       from: process.env.EMAIL_FROM ?? "no-reply@developers.italia.it",
-      to: override || mail.to,
-      cc: override ? undefined : mail.cc,
-      bcc: override ? undefined : mail.bcc,
-      subject: override ? `[per ${mail.to}] ${mail.subject}` : mail.subject,
+      ...addressing(mail),
       text: mail.text,
       html: mail.html,
     });

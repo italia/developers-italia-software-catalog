@@ -274,7 +274,7 @@ async function smtpCheck(): Promise<Check> {
   const server = await mailer.verify();
   const details = [{ label: "Server", value: server }];
   if (process.env.EMAIL_OVERRIDE_RECIPIENT) {
-    return { level: "warn", summary: "Tutte le email vanno a EMAIL_OVERRIDE_RECIPIENT", details };
+    return { level: "warn", summary: "Le email, tranne i magic link, vanno a EMAIL_OVERRIDE_RECIPIENT", details };
   }
   return { level: "ok", summary: "Il server risponde", details };
 }
