@@ -81,6 +81,29 @@ export function createGitHubAuth(opts: { token?: string; app?: GitHubAppCredenti
   };
 }
 
+/**
+ * Limiti delle API REST di GitHub con le credenziali del crawler, registrati a fine
+ * giro per lo stato degli strumenti: l'API non ha la chiave dell'App per leggerli.
+ * GET /rate_limit non consuma richieste. Senza risposta resta solo githubAuth.
+ */
+export async function rateLimitStats(
+  auth: { mode: string; authorization(): Promise<string | undefined> },
+  doFetch: Fetch = (url, init) => fetchWithRetry(url, init ?? {}),
+): Promise<Record<string, number | string>> {
+  const stats: Record<string, number | string> = { githubAuth: auth.mode };
+  try {
+    const authorization = await auth.authorization();
+    const headers: Record<string, string> = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+    if (authorization) headers.Authorization = authorization;
+    const res = await doFetch(`${API}/rate_limit`, { headers });
+    if (!res.ok) return stats;
+    const core = ((await res.json()) as { resources: { core: { limit: number; remaining: number; reset: number } } }).resources.core;
+    return { ...stats, githubLimit: core.limit, githubRemaining: core.remaining, githubReset: new Date(core.reset * 1000).toISOString() };
+  } catch {
+    return stats;
+  }
+}
+
 export const githubAuth = createGitHubAuth({
   token: config.githubToken,
   app:

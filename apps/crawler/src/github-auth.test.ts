@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { appJwt, createGitHubAuth } from "./github-auth.ts";
+import { appJwt, createGitHubAuth, rateLimitStats } from "./github-auth.ts";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -90,5 +90,31 @@ describe("createGitHubAuth", () => {
     await expect(auth.authorization()).rejects.toThrow("2 installazioni, indicare GITHUB_APP_INSTALLATION_ID");
     await auth.authorization().catch(() => {});
     expect(gh.calls).toHaveLength(2);
+  });
+});
+
+describe("rateLimitStats", () => {
+  const auth = { mode: "app", authorization: async () => "Bearer ghs_1" };
+
+  test("registra credenziali e limiti di /rate_limit", async () => {
+    let seen = "";
+    const fetch = async (url: string, init?: RequestInit) => {
+      seen = `${url} ${new Headers(init?.headers).get("authorization")}`;
+      return Response.json({ resources: { core: { limit: 15000, remaining: 14200, reset: NOW / 1000 } } });
+    };
+    expect(await rateLimitStats(auth, fetch)).toEqual({
+      githubAuth: "app",
+      githubLimit: 15000,
+      githubRemaining: 14200,
+      githubReset: "2026-12-10T10:00:00.000Z",
+    });
+    expect(seen).toBe("https://api.github.com/rate_limit Bearer ghs_1");
+  });
+
+  test("senza risposta o senza credenziali resta solo il tipo di credenziali", async () => {
+    const down = async () => new Response("errore", { status: 503 });
+    expect(await rateLimitStats(auth, down)).toEqual({ githubAuth: "app" });
+    const broken = { mode: "app", authorization: async () => Promise.reject(new Error("chiave")) };
+    expect(await rateLimitStats(broken, down)).toEqual({ githubAuth: "app" });
   });
 });

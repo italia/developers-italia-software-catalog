@@ -10,7 +10,7 @@ import { type JobName, startJobRun } from "@sw-catalog/shared";
 import { api } from "./api.ts";
 import { config } from "./config.ts";
 import { Crawler, toPublisher } from "./crawler.ts";
-import { githubAuth } from "./github-auth.ts";
+import { githubAuth, rateLimitStats } from "./github-auth.ts";
 import type { Publisher } from "./types.ts";
 
 const { values: opts, positionals } = parseArgs({
@@ -68,10 +68,11 @@ async function tracked(job: JobName, crawler: Crawler, fn: () => Promise<void>) 
   try {
     await fn();
   } catch (e) {
-    await run.failed(e, { ...crawler.stats });
+    await run.failed(e, { ...crawler.stats, ...(await rateLimitStats(githubAuth)) });
     throw e;
   }
-  await run.succeeded({ ...crawler.stats });
+  // Con i limiti di GitHub rimasti a fine giro, per lo stato degli strumenti.
+  await run.succeeded({ ...crawler.stats, ...(await rateLimitStats(githubAuth)) });
 }
 
 async function crawl() {
