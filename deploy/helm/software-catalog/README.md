@@ -90,6 +90,9 @@ riceve solo le chiavi che usa.
   (controllo dei publiccode.yml di terze parti); giro notturno → API,
   OpenSearch e Internet su 80 e 443 (code hosting); sync IndicePA →
   PostgreSQL e HTTPS; migrazioni → solo PostgreSQL.
+- CORS dell'API aperto a tutte le origini (`api.corsOrigins: "*"`), come la
+  vecchia api.developers.italia.it, ma senza credenziali: la dashboard chiama
+  `/v2` sul suo host e la sessione è un cookie `SameSite=Lax`.
 - `config.trustProxy` resta vuoto: API e MCP leggono la prima voce di
   `X-Forwarded-For`, che dietro ingress-nginx sceglie il client. Senza, i
   limiti di frequenza (magic link, onboarding, ricerca) valgono per tutta

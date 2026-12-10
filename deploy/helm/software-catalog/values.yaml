@@ -107,6 +107,11 @@ secrets:
 api:
   replicaCount: 1
   port: 3001
+  # Origini ammesse dal CORS (CORS_ORIGINS, separate da virgola). "*" come la
+  # vecchia api.developers.italia.it: l'API è pubblica e la si chiama da
+  # qualunque pagina, ma senza credenziali; la sessione della dashboard è un
+  # cookie SameSite=Lax dello stesso host. Vuoto: solo l'host del catalogo.
+  corsOrigins: "*"
   resources:
     requests:
       cpu: 50m

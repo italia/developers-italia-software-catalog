@@ -36,7 +36,7 @@ spec:
             {{- include "sc.secretEnv" (dict "ctx" . "name" "DATABASE_URL" "key" "DATABASE_URL") | nindent 12 }}
             {{- include "sc.secretEnv" (dict "ctx" . "name" "API_TOKENS" "key" "API_TOKENS") | nindent 12 }}
             - name: CORS_ORIGINS
-              value: {{ printf "https://%s" (include "sc.catalogHost" .) | quote }}
+              value: {{ .Values.api.corsOrigins | default (printf "https://%s" (include "sc.catalogHost" .)) | quote }}
             - name: DASHBOARD_URL
               value: {{ printf "https://%s" (include "sc.dashboardHost" .) | quote }}
             - name: CATALOG_PUBLIC_URL
