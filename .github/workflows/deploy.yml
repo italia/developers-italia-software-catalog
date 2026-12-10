@@ -2,7 +2,7 @@ name: deploy
 
 # Immagini, chart Helm e deploy sul cluster AKS developers-italia-prod:
 #   main   → immagini sha-<commit>, chart 0.0.0-main.<sha>, deploy su software-catalog-test
-#   vX.Y.Z → immagini e chart X.Y.Z, deploy su software-catalog (produzione)
+#   vX.Y.Z → immagini e chart X.Y.Z, deploy su software-catalog (produzione), release GitHub
 #   altri branch → immagini sha-<commit>, chart 0.0.0-<branch>.<sha>, nessun deploy
 #                  (per provare un branch su un cluster prima del merge)
 # Sulle pull request solo controlli (test, chart), senza pubblicare nulla.
@@ -300,3 +300,30 @@ jobs:
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null -w '%{http_code} /v2/status\n' "$URL/v2/status"
           curl -fsS --retry 5 --retry-delay 6 --retry-all-errors -o /dev/null -w '%{http_code} /\n' "$URL/"
           echo "Deploy di ${{ needs.helm.outputs.image-tag }} in produzione completato"
+
+  # Una release GitHub per ogni tag arrivato in produzione, con le note generate
+  # da GitHub (pull request dal tag precedente). Solo questo job può scrivere sul
+  # repository, e non ha il kubeconfig.
+  release:
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'arc-runner-software-catalog' }}
+    timeout-minutes: 5
+    needs: [deploy-prod]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const tag = context.ref.replace('refs/tags/', '');
+            try {
+              await github.rest.repos.getReleaseByTag({ ...context.repo, tag });
+              core.info(`${tag}: la release esiste già`);
+              return;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            await github.rest.repos.createRelease({
+              ...context.repo, tag_name: tag, name: tag, generate_release_notes: true,
+            });
+            core.info(`${tag}: release creata`);
