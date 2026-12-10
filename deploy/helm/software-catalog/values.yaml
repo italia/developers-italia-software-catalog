@@ -34,7 +34,8 @@ config:
   dashboardAllowedEmails: ""
   dashboardAdminEmails: ""
   emailFrom: no-reply@developers.italia.it
-  # Solo per test: tutte le email (anche le PEC dell'onboarding) a questo indirizzo.
+  # Solo per test: tutte le email (anche le PEC dell'onboarding) a questo indirizzo,
+  # tranne i magic link della dashboard, che vanno sempre a chi li chiede.
   emailOverrideRecipient: ""
   # Revisori di AgID che ricevono le richieste di onboarding e le decidono dal link
   # (separati da virgola). Obbligatorio: senza, il form di onboarding risponde 503.

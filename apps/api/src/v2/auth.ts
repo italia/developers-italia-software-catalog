@@ -57,8 +57,11 @@ auth.post(
     });
 
     const url = `${env.dashboardUrl()}/accesso/verifica?token=${encodeURIComponent(token)}`;
+    // Direct: il link arriva a chi lo ha chiesto anche in test, dove le altre email
+    // vanno a EMAIL_OVERRIDE_RECIPIENT; l'indirizzo è già passato da canLogin.
     await mailer.send({
       to: email,
+      direct: true,
       subject: "Accesso alla dashboard del catalogo",
       text: `Per accedere alla dashboard del catalogo del software apri questo link entro ${ttl} minuti:\n\n${url}\n\nSe non hai chiesto tu l'accesso, ignora questa email.`,
       html: mailHtml(
