@@ -81,6 +81,9 @@ data:
           proxy_set_header Connection "";
           proxy_set_header Authorization "";
           proxy_set_header Cookie "";
+          # OpenSearch rifiuta con 403 le richieste con un Origin (CORS
+          # chiuso): la chiamata la fa il proxy, non il browser.
+          proxy_set_header Origin "";
           proxy_hide_header Access-Control-Allow-Origin;
           proxy_read_timeout 30s;
         }
