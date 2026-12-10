@@ -21,6 +21,14 @@ spec:
     spec:
       backoffLimit: 2
       activeDeadlineSeconds: 1800
+      # Un pod interrotto da fuori (drain, scale-down, nodo spot) non conta
+      # come tentativo: il Job ne crea un altro. Un errore del giro invece sì.
+      podFailurePolicy:
+        rules:
+          - action: Ignore
+            onPodConditions:
+              - type: DisruptionTarget
+                status: "True"
       template:
         metadata:
           labels:
@@ -29,6 +37,8 @@ spec:
             app.kubernetes.io/component: sync-ipa
           annotations:
             checksum/secret: {{ include "sc.secretChecksum" . | quote }}
+            # Il cluster autoscaler non spegne il nodo mentre il giro è in corso.
+            cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
         spec:
           serviceAccountName: {{ include "sc.fullname" . }}
           automountServiceAccountToken: false
