@@ -19,8 +19,8 @@ interface Props<T> {
   onChange: (patch: Partial<ListParams>) => void;
   searchPlaceholder: string;
   caption: string;
-  /** Filtro a tendina: attivi/inattivi (default) o stato delle richieste */
-  filter?: "active" | "status" | "none";
+  /** Filtri a tendina: attivi/inattivi (default), stato e provenienza delle richieste */
+  filter?: FilterKey | FilterKey[] | "none";
   /** Pulsanti accanto ai filtri (es. "Nuovo") */
   actions?: ReactNode;
 }
@@ -28,7 +28,9 @@ interface Props<T> {
 const filters = {
   active: { key: "active", label: "Stato", options: [["", "Tutti"], ["true", "Attivi"], ["false", "Inattivi"]] },
   status: { key: "status", label: "Stato", options: [["", "Tutte"], ["PENDING", "In attesa"], ["APPROVED", "Approvate"], ["REJECTED", "Rifiutate"]] },
+  source: { key: "source", label: "Provenienza", options: [["", "Tutte"], ["FORM", "Form"], ["GITHUB_ISSUE", "Issue GitHub"]] },
 } as const;
+type FilterKey = keyof typeof filters;
 
 const parseSort = (sort?: string) =>
   sort ? { column: sort.replace(/^-/, ""), direction: sort.startsWith("-") ? ("desc" as const) : ("asc" as const) } : null;
@@ -38,7 +40,7 @@ const parseSort = (sort?: string) =>
  * page[number]), ricerca e filtro sopra, paginazione .italia sotto. Tutto lo stato sta nell'URL.
  */
 export function DataTable<T>({ columns, page, loading, error, params, onChange, searchPlaceholder, caption, filter = "active", actions }: Props<T>) {
-  const f = filter === "none" ? null : filters[filter];
+  const shown = filter === "none" ? [] : (Array.isArray(filter) ? filter : [filter]).map((k) => filters[k]);
   const [searchParams] = useSearchParams();
   const [q, setQ] = useState(params.q ?? "");
 
@@ -79,13 +81,13 @@ export function DataTable<T>({ columns, page, loading, error, params, onChange, 
             onChange={(e) => setQ(e.target.value)}
           />
         </div>
-        {f && (
-          <div className="ita-field w-48">
-            <label htmlFor="table-filter" className="ita-label">
+        {shown.map((f) => (
+          <div key={f.key} className="ita-field w-48">
+            <label htmlFor={`table-filter-${f.key}`} className="ita-label">
               {f.label}
             </label>
             <select
-              id="table-filter"
+              id={`table-filter-${f.key}`}
               className="ita-select"
               value={params[f.key] ?? ""}
               onChange={(e) => onChange({ [f.key]: e.target.value })}
@@ -97,7 +99,7 @@ export function DataTable<T>({ columns, page, loading, error, params, onChange, 
               ))}
             </select>
           </div>
-        )}
+        ))}
         {actions && <div className="ms-auto flex flex-wrap gap-2">{actions}</div>}
       </div>
 

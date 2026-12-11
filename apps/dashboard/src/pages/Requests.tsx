@@ -301,7 +301,7 @@ function ThirdPartyRequests() {
         error={list.error}
         params={params}
         onChange={update}
-        filter="status"
+        filter={["status", "source"]}
         searchPlaceholder="URL, email o nome del richiedente…"
         caption="Richieste di software di terze parti"
       />

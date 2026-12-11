@@ -15,6 +15,7 @@ export function useListParams(defaultSort: string) {
       sort: params.get("sort") ?? defaultSort,
       publisher: params.get("publisher") ?? "",
       status: params.get("status") ?? "",
+      source: params.get("source") ?? "",
     }),
     [params, defaultSort],
   );
@@ -26,7 +27,7 @@ export function useListParams(defaultSort: string) {
           const next = new URLSearchParams(prev);
           // Cambiare ricerca, filtro o ordinamento riporta alla prima pagina.
           if (!("page" in patch)) next.delete("page");
-          const keys = { page: "page", pageSize: "size", q: "q", active: "active", sort: "sort", publisher: "publisher", status: "status" } as const;
+          const keys = { page: "page", pageSize: "size", q: "q", active: "active", sort: "sort", publisher: "publisher", status: "status", source: "source" } as const;
           for (const [k, v] of Object.entries(patch) as [keyof ListParams, string | number | undefined][]) {
             const key = keys[k];
             if (v === undefined || v === "" || (k === "page" && v === 1)) next.delete(key);

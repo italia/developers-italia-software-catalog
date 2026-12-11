@@ -64,6 +64,8 @@ export interface ListParams {
   publisher?: string;
   /** Solo richieste */
   status?: string;
+  /** Solo richieste di terze parti: FORM o GITHUB_ISSUE */
+  source?: string;
 }
 
 export function listPath(resource: string, p: ListParams): string {
@@ -73,6 +75,7 @@ export function listPath(resource: string, p: ListParams): string {
   if (p.sort) qs.set("sort", p.sort);
   if (p.publisher) qs.set("publisher", p.publisher);
   if (p.status) qs.set("status", p.status);
+  if (p.source) qs.set("source", p.source);
   return `/${resource}?${qs}`;
 }
 
