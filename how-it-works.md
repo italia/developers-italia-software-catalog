@@ -130,10 +130,24 @@ Percorso: `onboarding-italia`
 ### Cosa fa
 Permette a una PA di registrare la propria org di codice. Alla fine crea o aggiorna il **publisher** nell'API: se il codice IPA è già un publisher aggiunge l'URL ai `codeHosting` con PATCH, altrimenti lo crea con POST usando `alternativeId` = IPA e `description` = nome dell'amministrazione.
 
-### Flusso standard, con conferma via PEC
+### Flusso standard, con verifica di AgID e conferma via PEC
+
+La mail di conferma **non va direttamente alla PEC dell'ente: passa da AgID**, che la verifica e la inoltra a mano dalla propria PEC.
+
 1. Form: IPA, amministrazione, referente, telefono, PEC, URL. L'amministrazione si compila in automatico dall'indice Elasticsearch `indicepa_pec`.
-2. `POST /api/repository/request/create` salva una `RepositoryRequest` `PENDING` e invia alla **PEC dell'ente** una mail (MJML) con `/register-confirm?token=<JWT>`.
-3. L'ente conferma (`/api/repository/register`, stato `ONBOARDED` e scrittura sull'API) oppure rifiuta (`/register/reject`, stato `REJECTED`).
+2. `POST /api/repository/request/create` salva una `RepositoryRequest` `PENDING` e invia una mail (MJML, [templates/email.mjml](../onboarding-italia/templates/email.mjml)) con il link `/register-confirm?token=<JWT>`. Il destinatario è deciso da `EMAIL_ONBOARDING_EMAIL_OVERRIDE_RECIPIENT_ADDR` ([route.ts:90-92](../onboarding-italia/app/api/repository/request/create/route.ts#L90-L92)):
+   - **in produzione la variabile contiene l'indirizzo di AgID**, quindi la mail arriva ad AgID. In testa ha un'intestazione per l'operatore: riepiloga ente, IPA, referente, telefono, PEC e URL e chiede di *"inviare al relativo indirizzo PEC il messaggio sotto riportato"*, cioè il testo "Gentile …" con il pulsante "Completa la registrazione";
+   - senza la variabile, la mail andrebbe direttamente alla PEC dell'ente, senza intestazione.
+3. **AgID verifica la richiesta e inoltra il messaggio dalla propria PEC** (`@agid.gov.it`) alla PEC dell'ente. È l'approvazione, ed è implicita: AgID approva inoltrando e rifiuta non inoltrando. Il passaggio è manuale e non lascia traccia nel sistema: una richiesta non inoltrata resta `PENDING` per sempre, e non si sa chi l'ha valutata né quando. Per questo la pagina di conferma ([RepositoryRequestSuccess.tsx](../onboarding-italia/components/RepositoryRequestSuccess.tsx)) dice *"entro qualche giorno… mittente un indirizzo AgID"*. Il motivo probabile dell'inoltro a mano è che l'SMTP dell'app non è una casella PEC, e molte caselle PEC rifiutano i messaggi che non arrivano da un'altra PEC.
+4. L'ente apre il link dalla sua PEC e conferma (`/api/repository/register`, stato `ONBOARDED` e scrittura sull'API) oppure rifiuta (`/register/reject`, stato `REJECTED`). Il clic che parte dalla casella PEC dell'ente è la prova che la richiesta viene davvero dall'ente.
+
+```
+ente compila il form ──► mail ad AgID (intestazione + messaggio per l'ente)
+AgID verifica ──► inoltra dalla propria PEC alla PEC dell'ente      ← approvazione, manuale e senza traccia
+l'ente clicca il link ──► riepilogo ──► conferma ──► publisher nell'API
+```
+
+Il vecchio onboarding hapi (`developers-italia-onboarding`, [how_onboarding_works.md](../developers-italia-onboarding/how_onboarding_works.md)) funziona allo stesso modo: stessa intestazione nel template `email.mst` e stessa variabile, con il nome `ONBOARDING_EMAIL_OVERRIDE_RECIPIENT_ADDR`.
 
 ### Fast onboarding (solo GitHub, senza mail)
 1. `fast-onboarding/request/create` controlla che la coppia **IPA + PEC** esista in `indicepa_pec`.
@@ -147,12 +161,12 @@ Accesso con **magic link** ([app/api/login/route.ts](../onboarding-italia/app/ap
 1. l'operatore inserisce l'email; se è autorizzata riceve un link `/api/auth?code=<JWT>` (template [templates/loginTemplate.mjml](../onboarding-italia/templates/loginTemplate.mjml), invio con nodemailer; in sviluppo un account di test Ethereal);
 2. aprendo il link, il JWT (firmato con `JWT_SECRET`, scadenza 1h) viene verificato e il server imposta un cookie `auth=ok` di 1h.
 
-Indirizzi autorizzati: domini **scritti nel codice** (`@innovazione.gov.it`, `@agid.gov.it`) più quelli in `EMAIL_ONBOARDING_EMAIL_OVERRIDE_RECIPIENT_ADDR`, separati da `;`. La stessa variabile serve anche a **reindirizzare tutte le PEC in uscita** (per i test), quindi ha due significati (vedi S6).
+Indirizzi autorizzati: domini **scritti nel codice** (`@innovazione.gov.it`, `@agid.gov.it`) più quelli in `EMAIL_ONBOARDING_EMAIL_OVERRIDE_RECIPIENT_ADDR`, separati da `;`. È la stessa variabile che **manda ad AgID le mail di conferma** (vedi il flusso standard), quindi ha due significati (vedi S6).
 
 ### Database
 Un **database Postgres separato** da quello di developers-italia-api (`DATABASE_URL` / `DIRECT_URL` proprie). Ha una sola tabella, `RepositoryRequest`: `id`, `ipa`, `nomeReferente`, `amministrazione`, `url`, `createdAt`, `updatedAt`, `onboardedCompletedAt`, `status` (`PENDING`/`ONBOARDED`/`REJECTED`).
 - PEC e telefono **non vengono salvati**: passano solo nel JWT della mail.
-- Non c'è uno storico: della richiesta si conosce solo lo stato finale, non chi ha confermato o rifiutato, né quando è partita la mail.
+- Non c'è uno storico: della richiesta si conosce solo lo stato finale, non chi ha confermato o rifiutato, né quando è partita la mail. Della verifica di AgID non c'è nessuna traccia: non si sa se e quando il messaggio è stato inoltrato all'ente.
 - Il legame con il publisher creato nell'API esiste solo tramite il codice IPA, senza un riferimento esplicito.
 
 ### Configurazione
@@ -256,7 +270,7 @@ Osservazioni:
 | S3 | **La verifica del fast onboarding non blocca nulla lato server.** Se l'org non è verified o i domini non coincidono, ma entrambi esistono, la registrazione prosegue. L'endpoint non riceve un token, non ripete il controllo IPA/PEC e prende tutti i dati dal body. Quindi si può associare un'org GitHub qualsiasi (con `blog` impostato) al codice IPA di un ente | [fast-onboarding/register/route.ts](../onboarding-italia/app/api/repository/fast-onboarding/register/route.ts) |
 | S4 | Il JWT nella mail di conferma **non scade** | [request/create/emailHandlers.ts](../onboarding-italia/app/api/repository/request/create/emailHandlers.ts) |
 | S5 | `fast-onboarding/register` aggiorna la richiesta con un `id` scelto dal client, **dopo** aver già scritto sull'API | idem |
-| S6 | `EMAIL_ONBOARDING_EMAIL_OVERRIDE_RECIPIENT_ADDR` ha due significati: un indirizzo aggiunto per ricevere le PEC di test diventa anche **autorizzato ad accedere alla dashboard**. In più, se un indirizzo non è autorizzato, la risposta lo dice ed elenca i domini ammessi | [app/api/login/route.ts](../onboarding-italia/app/api/login/route.ts) |
+| S6 | `EMAIL_ONBOARDING_EMAIL_OVERRIDE_RECIPIENT_ADDR` ha due significati: indica chi riceve le mail di conferma da inoltrare all'ente (in produzione AgID) e chi può **accedere alla dashboard**. In produzione le due cose coincidono, perché i revisori di AgID sono anche gli operatori della dashboard. Però non si può dare accesso alla dashboard senza mandare anche a quell'indirizzo tutte le richieste, né cambiare chi le riceve senza cambiare chi entra. In più, se un indirizzo non è autorizzato, la risposta lo dice ed elenca i domini ammessi | [app/api/login/route.ts](../onboarding-italia/app/api/login/route.ts) |
 
 ### Bug e refusi
 
