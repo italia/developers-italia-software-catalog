@@ -6,6 +6,7 @@ import { AuthProvider } from "./lib/auth.tsx";
 import { Home } from "./pages/public/Home.tsx";
 import { Login, LoginVerify } from "./pages/public/Login.tsx";
 import { OnboardingConfirm } from "./pages/public/OnboardingConfirm.tsx";
+import { OnboardingRegister } from "./pages/public/OnboardingRegister.tsx";
 import { ThirdPartyRequest } from "./pages/public/ThirdPartyRequest.tsx";
 import "./styles.css";
 
@@ -20,6 +21,7 @@ const router = createBrowserRouter([
       { index: true, element: <Home /> },
       { path: "terze-parti", element: <ThirdPartyRequest /> },
       { path: "onboarding/conferma", element: <OnboardingConfirm /> },
+      { path: "onboarding/registra", element: <OnboardingRegister /> },
       { path: "accesso", element: <Login /> },
       { path: "accesso/verifica", element: <LoginVerify /> },
     ],

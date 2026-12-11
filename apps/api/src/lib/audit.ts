@@ -8,7 +8,7 @@ export interface AuditInput {
   entityType: "software" | "publishers" | "onboarding_requests" | "third_party_requests" | "dashboard_users" | "vocabularies";
   entityId: string;
   action: string;
-  actorType?: "SYSTEM" | "DASHBOARD_USER" | "REQUESTER" | "REVIEWER" | "GITHUB";
+  actorType?: "SYSTEM" | "DASHBOARD_USER" | "REQUESTER" | "REVIEWER" | "ADMINISTRATION" | "GITHUB";
   actorId?: string | null;
   fromStatus?: "PENDING" | "APPROVED" | "REJECTED" | null;
   toStatus?: "PENDING" | "APPROVED" | "REJECTED" | null;

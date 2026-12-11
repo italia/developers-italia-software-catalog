@@ -170,7 +170,7 @@ tiene finché gira. */}}
 DATABASE_URL: {{ required "secrets.databaseUrl è obbligatorio" .Values.secrets.databaseUrl | quote }}
 API_TOKENS: {{ required "secrets.apiTokens è obbligatorio" .Values.secrets.apiTokens | quote }}
 API_BEARER_TOKEN: {{ required "secrets.apiBearerToken è obbligatorio" .Values.secrets.apiBearerToken | quote }}
-{{- range $k, $v := dict "SMTP_PASSWORD" .Values.secrets.smtpPassword "OPENSEARCH_API_PASS" .Values.secrets.opensearchApiPassword "OPENSEARCH_INDEXER_PASS" .Values.secrets.opensearchIndexerPassword "GITHUB_TOKEN" .Values.secrets.githubToken "GITHUB_ISSUES_TOKEN" .Values.secrets.githubIssuesToken "GITLAB_TOKEN" .Values.secrets.gitlabToken "GITEA_TOKEN" .Values.secrets.giteaToken }}
+{{- range $k, $v := dict "SMTP_PASSWORD" .Values.secrets.smtpPassword "PEC_SMTP_PASSWORD" .Values.secrets.pecSmtpPassword "OPENSEARCH_API_PASS" .Values.secrets.opensearchApiPassword "OPENSEARCH_INDEXER_PASS" .Values.secrets.opensearchIndexerPassword "GITHUB_TOKEN" .Values.secrets.githubToken "GITHUB_ISSUES_TOKEN" .Values.secrets.githubIssuesToken "GITLAB_TOKEN" .Values.secrets.gitlabToken "GITEA_TOKEN" .Values.secrets.giteaToken }}
 {{- if $v }}
 {{ $k }}: {{ $v | quote }}
 {{- end }}

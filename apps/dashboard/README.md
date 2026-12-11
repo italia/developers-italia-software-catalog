@@ -11,8 +11,9 @@ bun run dev:dashboard    # http://localhost:5173
 
 | Percorso | |
 |---|---|
-| `/` | **Onboarding delle PA** (flusso standard): ricerca dell'ente nell'anagrafica IndicePA (`bun run ipa:sync`), scelta di una sua PEC, referente, URL dell'organizzazione di code hosting. La richiesta resta `PENDING` finché i revisori di AgID (`ONBOARDING_REVIEWER_EMAILS`) non la decidono; l'ente riceve alla PEC una ricevuta, senza link, e poi l'esito |
-| `/onboarding/conferma?token=…` | Aperta dal link nell'email ai revisori di AgID (senza login, token monouso con scadenza): vedono tutti i dati della richiesta e dell'ente, approvano (publisher creato o aggiornato con il nuovo code hosting, nella stessa transazione) o rifiutano, con una nota facoltativa che l'ente riceve con l'esito alla PEC |
+| `/` | **Onboarding delle PA** (flusso standard): ricerca dell'ente nell'anagrafica IndicePA (`bun run ipa:sync`), scelta di una sua PEC, referente, URL dell'organizzazione di code hosting. La richiesta resta `PENDING` finché i revisori di AgID (`ONBOARDING_REVIEWER_EMAILS`) non la approvano e l'ente non conferma la registrazione dal link ricevuto alla PEC |
+| `/onboarding/conferma?token=…` | Aperta dal link nella prima email ai revisori di AgID (senza login, token monouso con scadenza): vedono tutti i dati della richiesta e dell'ente e approvano o rifiutano, con una nota facoltativa per l'ente. L'approvazione non registra ancora nulla: fa partire il messaggio per l'ente con il link di conferma. Con `ONBOARDING_SEND_TO_PEC=false` (default) il messaggio arriva ai revisori, da inoltrare alla PEC dell'ente come in onboarding-italia; con `true` parte direttamente alla PEC |
+| `/onboarding/registra?token=…` | Aperta dall'ente dal link ricevuto alla PEC, dopo l'approvazione di AgID: riepilogo e pulsante "Registra" (un POST, così le anteprime dei link non registrano da sole). Alla conferma il publisher viene creato o aggiornato con il nuovo code hosting, nella stessa transazione |
 | `/terze-parti` | **Richiesta di un software di terze parti** (sostituisce la issue template `add_new_software`): URL del repository con controllo immediato del `publiccode.yml`, le tre dichiarazioni, email del richiedente |
 | `/accesso`, `/accesso/verifica` | Accesso con magic link. La pagina di verifica chiede un clic: un GET che consuma il token verrebbe bruciato dai sistemi che aprono in anticipo i link delle email |
 
@@ -31,7 +32,7 @@ Serve una sessione: possono entrare gli indirizzi di `DASHBOARD_ALLOWED_EMAIL_DO
 | `/dashboard/publishers` | Tabella delle amministrazioni; "Nuova organizzazione", modifica ed elimina su ogni riga |
 | `/dashboard/publishers/:id` (`/modifica`) | Dettaglio con code hosting e **tabella dei software pubblicati**; form con ricerca IndicePA, code hosting (organizzazione o singolo repository), stato |
 | `/dashboard/liste` (`/:id`) | **Liste editoriali** del catalogo (misure e beneficiari PNRR): gli ADMIN aggiungono, modificano, riordinano, disattivano ed eliminano le voci e cambiano nome e descrizione della lista. Le voci disattivate restano in dashboard ma spariscono dalla lettura pubblica (`GET /v2/vocabularies/:id`). Le FAQ e gli altri contenuti stanno nel CMS del nuovo sito |
-| `/dashboard/richieste` | Coda delle richieste di onboarding e di terze parti, con filtro per stato; gli ADMIN approvano o rifiutano (con nota, che arriva per email al richiedente delle terze parti) |
+| `/dashboard/richieste` | Coda delle richieste di onboarding e di terze parti, con filtro per stato. Onboarding: la fase di ogni richiesta in attesa ("Attesa AgID", "Attesa ente"); gli ADMIN approvano o rifiutano al posto dei revisori (per esempio a link scaduto) e reinviano il link di conferma all'ente. Terze parti: gli ADMIN approvano o rifiutano, con una nota che arriva per email al richiedente |
 
 Ogni cella con un valore utile (nome, URL, codice IPA, email, ID) ha il pulsante **copia**, visibile al passaggio del mouse o con il focus da tastiera (sempre visibile sui dispositivi touch). Le azioni di modifica sono nascoste ai VIEWER, e l'API rifiuta comunque le loro scritture con 403.
 

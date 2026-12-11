@@ -89,9 +89,17 @@ export interface OnboardingRequestDto {
   codeHostingUrl: string;
   flow: "STANDARD" | "FAST" | null;
   status: RequestStatus;
+  /** Per le richieste PENDING: in attesa dell'approvazione di AgID o della conferma dell'ente */
+  stage: "AWAITING_REVIEW" | "AWAITING_REGISTRATION" | null;
+  /** Approvazione dei revisori di AgID, che sblocca la conferma dell'ente */
+  reviewApprovedAt: string | null;
+  reviewApprovedBy: string | null;
+  /** Scadenza del link di conferma inviato per l'ente */
+  registrationExpiresAt: string | null;
   publisherId: string | null;
+  /** Esito finale: conferma dell'ente (APPROVED) o rifiuto dei revisori (REJECTED) */
   decidedAt: string | null;
-  /** Nota di chi ha deciso (revisori di AgID), inviata alla PEC dell'ente con l'esito */
+  /** Nota dei revisori di AgID per l'ente */
   reviewerNote: string | null;
   createdAt: string;
   updatedAt: string;

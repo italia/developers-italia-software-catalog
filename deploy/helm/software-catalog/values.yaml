@@ -42,6 +42,10 @@ config:
   onboardingReviewerEmails: ""
   # Validità del link inviato ai revisori, in ore (720 = 30 giorni)
   onboardingConfirmTtlHours: "720"
+  # Messaggi per l'ente (link di conferma, esito negativo): false = ai revisori di AgID, da
+  # inoltrare dalla loro PEC alla PEC dell'ente; true = direttamente alla PEC dell'ente,
+  # quando AgID lo consente.
+  onboardingSendToPec: false
   emailOnboardingCc: ""
   emailOnboardingBcc: ""
   smtp:
@@ -49,6 +53,16 @@ config:
     port: "587"
     secure: "false"
     username: ""
+  # Casella PEC per i messaggi diretti alla PEC dell'ente (onboardingSendToPec: true):
+  # SMTP del gestore PEC; il mittente deve essere l'indirizzo della casella. La password
+  # va nel Secret (PEC_SMTP_PASSWORD). Vuoto: nessun invio PEC. Con la porta 465 va
+  # aggiunta a networkPolicy.smtpPorts.
+  pec:
+    host: ""
+    port: "465"
+    secure: "true"
+    username: ""
+    from: ""
   # "true": indirizzo del client da X-Forwarded-For. API e MCP ne prendono la
   # PRIMA voce, che dietro ingress-nginx con compute-full-forwarded-for è scelta
   # dal client: lasciarlo vuoto finché non leggono l'ultima. Senza, i limiti di
@@ -77,7 +91,7 @@ opensearch:
 
 # Valori sensibili: finiscono in un Secret del chart, oppure si indica un
 # Secret esistente con le stesse chiavi (secrets.existingSecret):
-# DATABASE_URL, API_TOKENS, API_BEARER_TOKEN, e i facoltativi SMTP_PASSWORD,
+# DATABASE_URL, API_TOKENS, API_BEARER_TOKEN, e i facoltativi SMTP_PASSWORD, PEC_SMTP_PASSWORD,
 # OPENSEARCH_API_PASS, OPENSEARCH_INDEXER_PASS, GITHUB_TOKEN, GITHUB_ISSUES_TOKEN,
 # GITLAB_TOKEN, GITEA_TOKEN.
 secrets:
@@ -93,6 +107,8 @@ secrets:
   # token con cui crawler e indexer scrivono sull'API
   apiBearerToken: ""
   smtpPassword: ""
+  # Password della casella PEC (config.pec), se l'invio diretto alla PEC è attivo
+  pecSmtpPassword: ""
   opensearchApiPassword: ""
   opensearchIndexerPassword: ""
   # crawler (e controllo di GitHub nello stato): senza, 60 richieste l'ora
@@ -274,6 +290,8 @@ networkPolicy:
   # esempio il kube-apiserver di un cluster con l'endpoint dell'API pubblico
   # (AKS non privato): la regola 0.0.0.0/0 lo raggiungerebbe.
   internetExcept: []
+  # Porte SMTP in uscita dell'API: 587 per l'SMTP normale; aggiungere 465 se la casella
+  # PEC (config.pec) usa SMTPS, come fanno di solito i gestori PEC.
   smtpPorts: [587]
   # Porte su Internet del crawler (code hosting e publiccode.yml).
   crawlerPorts: [80, 443]

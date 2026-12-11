@@ -19,12 +19,16 @@ interface Summary {
   city: string | null;
   region: string | null;
   createdAt: string;
+  /** Dove vanno i messaggi per l'ente: ai revisori da inoltrare, o direttamente alla PEC */
+  delivery: "forward" | "pec";
 }
 
 /**
- * Pagina aperta dal link nell'email ai revisori di AgID: verificano la richiesta di
+ * Pagina aperta dal link nella prima email ai revisori di AgID: verificano la richiesta di
  * onboarding e la approvano o la rifiutano, con una nota facoltativa per l'ente.
- * L'ente riceve solo una ricevuta e poi l'esito: non può approvare da sé la richiesta.
+ * L'approvazione non registra ancora nulla: sblocca il messaggio per l'ente con il link di
+ * conferma, che arriva ai revisori da inoltrare alla PEC dell'ente (o direttamente alla PEC
+ * con ONBOARDING_SEND_TO_PEC). Il code hosting entra nel catalogo quando l'ente conferma.
  */
 export function OnboardingConfirm() {
   const [params] = useSearchParams();
@@ -40,7 +44,9 @@ export function OnboardingConfirm() {
     setError(null);
     try {
       const body = { token, decision, ...(note.trim() && { note: note.trim() }) };
-      setDone((await api<{ status: "APPROVED" | "REJECTED" }>("POST", "/onboarding-requests/confirm", body)).status);
+      // Approvata da AgID la richiesta resta PENDING, in attesa della conferma dell'ente
+      const r = await api<{ status: "PENDING" | "REJECTED" }>("POST", "/onboarding-requests/confirm", body);
+      setDone(r.status === "REJECTED" ? "REJECTED" : "APPROVED");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -49,25 +55,33 @@ export function OnboardingConfirm() {
   };
 
   if (!token) return <ErrorAlert error={new Error("Link incompleto: apri il link ricevuto per email.")} />;
+  if (summary.loading && !done) return <Loading />;
+  if (!done && (summary.error || !summary.data)) return <ErrorAlert error={summary.error ?? new Error("Richiesta non trovata")} />;
+  const s = summary.data!;
+  const forward = s.delivery === "forward";
   if (done) {
+    const approved = done === "APPROVED";
     return (
-      <div role="status" className={`ita-callout ${done === "APPROVED" ? "ita-callout-success" : "ita-callout-warning"} max-w-3xl`}>
+      <div role="status" className={`ita-callout ${approved ? "ita-callout-success" : "ita-callout-warning"} max-w-3xl`}>
         <p className="ita-callout-title flex items-center gap-2">
-          <Icon name={done === "APPROVED" ? "it-check-circle" : "it-close-circle"} />
-          {done === "APPROVED" ? "Richiesta approvata" : "Richiesta rifiutata"}
+          <Icon name={approved ? "it-check-circle" : "it-close-circle"} />
+          {approved ? "Richiesta approvata" : "Richiesta rifiutata"}
         </p>
         <p>
-          {done === "APPROVED"
-            ? "Il code hosting sarà incluso nelle prossime scansioni notturne del catalogo. Entreranno nel catalogo solo i repository con un publiccode.yml valido."
-            : "La richiesta è stata chiusa e nessun dato è stato aggiunto al catalogo."}{" "}
-          L'esito{note.trim() ? ", con la nota," : ""} è stato inviato alla PEC dell'ente.
+          {approved
+            ? forward
+              ? `Vi abbiamo inviato per email il messaggio da inoltrare alla PEC ${s.pec}: contiene il link con cui l'ente completa la registrazione.`
+              : `L'ente riceverà alla PEC ${s.pec} il link per completare la registrazione.`
+            : forward
+              ? `Vi abbiamo inviato per email il messaggio con l'esito${note.trim() ? " e la nota" : ""} da inoltrare alla PEC ${s.pec}.`
+              : `L'esito${note.trim() ? ", con la nota," : ""} è stato inviato alla PEC ${s.pec}.`}{" "}
+          {approved
+            ? "Il code hosting entrerà nel catalogo solo dopo la conferma dell'ente, e saranno considerati i soli repository con un publiccode.yml valido."
+            : "La richiesta è stata chiusa e nessun dato è stato aggiunto al catalogo."}
         </p>
       </div>
     );
   }
-  if (summary.loading) return <Loading />;
-  if (summary.error || !summary.data) return <ErrorAlert error={summary.error ?? new Error("Richiesta non trovata")} />;
-  const s = summary.data;
   const place = [s.city, s.region].filter(Boolean).join(", ");
   const rows: [string, ReactNode][] = [
     [
@@ -108,6 +122,10 @@ export function OnboardingConfirm() {
         {s.administration} chiede di registrare questo strumento di code hosting nel catalogo di Developers Italia, come strumento ufficiale
         dell'amministrazione per pubblicare il software a riuso. Verificate che appartenga all'ente prima di approvare.
       </p>
+      <p>
+        Approvando, {forward ? `riceverete per email il messaggio da inoltrare alla PEC dell'ente` : "l'ente riceverà alla sua PEC un messaggio"} con il link per
+        completare la registrazione: il code hosting entra nel catalogo solo quando l'ente conferma.
+      </p>
       <dl className="grid gap-x-8 gap-y-3 rounded-box bg-base-200 p-5 sm:grid-cols-[12rem_1fr]">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
@@ -118,7 +136,13 @@ export function OnboardingConfirm() {
       </dl>
       <TextArea
         label="Nota per l'ente (facoltativa)"
-        hint={s.pec ? `Inviata con l'esito alla PEC ${s.pec}.` : "La richiesta non ha una PEC: l'esito non viene inviato."}
+        hint={
+          !s.pec
+            ? "La richiesta non ha una PEC: all'ente non viene inviato nulla."
+            : forward
+              ? `Compare nel messaggio per l'ente che riceverete da inoltrare alla PEC ${s.pec}.`
+              : `Inviata all'ente, alla PEC ${s.pec}.`
+        }
         rows={3}
         maxLength={2000}
         value={note}

@@ -1,19 +1,27 @@
 import { randomUUID } from "node:crypto";
-import type { IpaEntity, OnboardingRequest, PrismaClient } from "@sw-catalog/db";
+import type { OnboardingRequest, Prisma, PrismaClient } from "@sw-catalog/db";
 import { normalizeUrl, type OnboardingRequestDto } from "@sw-catalog/shared";
 import { type AuditInput, audit } from "../lib/audit.ts";
 import { env } from "../lib/env.ts";
-import { mailer, mailHtml } from "../lib/mailer.ts";
+import { mailer, type Sent } from "../lib/mailer.ts";
 import { HttpError } from "../lib/problem.ts";
 import { hashToken, newToken } from "../lib/session.ts";
+import { registrationMail, rejectionMail, reviewRequestMail } from "./onboarding-mails.ts";
 
-// Onboarding delle PA, flusso standard (sostituisce onboarding-italia, chiude S3, S4 e S5):
-// form → controllo IPA/PEC su ipa_entities → richiesta PENDING → email ai revisori di AgID
-// (ONBOARDING_REVIEWER_EMAILS) con i dati della richiesta e un link con token monouso e
-// scadenza, e una ricevuta senza link alla PEC dell'ente → AgID approva o rifiuta dal link
-// (o un ADMIN dalla dashboard) → publisher creato o aggiornato nella stessa transazione del
-// cambio di stato → esito, con l'eventuale nota, alla PEC dell'ente. L'ente non può
-// approvare da sé la propria richiesta.
+// Onboarding delle PA, flusso standard (sostituisce onboarding-italia, chiude S3, S4 e S5).
+// Porta nella dashboard il passaggio che in onboarding-italia AgID faceva a mano, inoltrando
+// la mail dalla propria PEC all'ente:
+//
+//   1. form → controllo IPA/PEC su ipa_entities → richiesta PENDING
+//      → email ai revisori di AgID (ONBOARDING_REVIEWER_EMAILS) con il pulsante per decidere
+//   2. AgID approva (dal link o, da ADMIN, dalla dashboard): review_approved_at, la richiesta
+//      resta PENDING e aspetta l'ente → messaggio per l'ente con il link di conferma
+//      AgID rifiuta: REJECTED → messaggio per l'ente con la nota
+//   3. l'ente conferma dal link: publisher creato o aggiornato nella stessa transazione,
+//      richiesta APPROVED. Il publisher si crea solo qui.
+//
+// I messaggi per l'ente vanno ai revisori, da inoltrare alla PEC dell'ente, finché
+// ONBOARDING_SEND_TO_PEC non è true (vedi onboarding-mails.ts).
 
 export function toOnboardingDto(r: OnboardingRequest): OnboardingRequestDto {
   return {
@@ -26,6 +34,10 @@ export function toOnboardingDto(r: OnboardingRequest): OnboardingRequestDto {
     codeHostingUrl: r.codeHostingUrl,
     flow: r.flow,
     status: r.status,
+    stage: r.status !== "PENDING" ? null : r.reviewApprovedAt ? "AWAITING_REGISTRATION" : "AWAITING_REVIEW",
+    reviewApprovedAt: r.reviewApprovedAt?.toISOString() ?? null,
+    reviewApprovedBy: r.reviewApprovedBy,
+    registrationExpiresAt: r.registrationExpiresAt?.toISOString() ?? null,
     publisherId: r.publisherId,
     decidedAt: r.decidedAt?.toISOString() ?? null,
     reviewerNote: r.reviewerNote,
@@ -63,64 +75,20 @@ export interface OnboardingInput {
   codeHostingUrl: string;
 }
 
-const copies = () => ({ cc: process.env.EMAIL_ONBOARDING_CC || undefined, bcc: process.env.EMAIL_ONBOARDING_BCC || undefined });
-
-const legalBasis =
-  "Linee guida per l'acquisizione e il riuso di software per le pubbliche amministrazioni, artt. 68 e 69 del Codice dell'Amministrazione Digitale";
-
-/** Email ai revisori di AgID: tutti i dati della richiesta e il link per decidere. */
-export function reviewMail(r: OnboardingRequest, entity: Pick<IpaEntity, "category" | "fiscalCode" | "website" | "city" | "region">, token: string, to: string[]) {
-  const link = `${env.dashboardUrl()}/onboarding/conferma?token=${encodeURIComponent(token)}`;
-  const days = Math.round(env.onboardingTtlHours() / 24);
-  const place = [entity.city, entity.region].filter(Boolean).join(", ");
-  const details: [string, string | null | undefined][] = [
-    ["Ente", `${r.administration} (codice IPA ${r.ipa})`],
-    ["Tipologia IndicePA", entity.category],
-    ["Codice fiscale", entity.fiscalCode],
-    ["Sede", place],
-    ["Sito istituzionale", entity.website],
-    ["PEC dell'ente", r.pec],
-    ["Referente", r.contactName],
-    ["Telefono del referente", r.contactPhone],
-    ["Code hosting", r.codeHostingUrl],
-    ["Ricevuta il", r.createdAt.toLocaleString("it-IT", { timeZone: "Europe/Rome" })],
-  ];
-  const lines = [
-    `È arrivata una richiesta di onboarding nel catalogo del software a riuso di Developers Italia (${legalBasis}).`,
-    ...details.filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`),
-    `Verificate che il code hosting appartenga all'ente, poi approvate o rifiutate la richiesta dal link qui sotto, valido ${days} giorni. Potete aggiungere una nota, che l'ente riceverà con l'esito alla PEC. La richiesta è anche nella dashboard, tra le richieste di onboarding.`,
-  ];
-  return {
-    to: to.join(", "),
-    ...copies(),
-    subject: `Developers Italia: richiesta di onboarding di ${r.administration}`,
-    text: `${lines.join("\n\n")}\n\nApprova o rifiuta: ${link}`,
-    html: mailHtml("Nuova richiesta di onboarding", lines, [{ label: "Approva o rifiuta la richiesta", url: link }]),
-  };
+/** Revisori di AgID; senza, l'onboarding non può funzionare. */
+function reviewers() {
+  const list = env.onboardingReviewerEmails();
+  if (list.length === 0) {
+    console.error("onboarding: ONBOARDING_REVIEWER_EMAILS non è impostata, la richiesta non può essere verificata");
+    throw new HttpError(503, "Service Unavailable", `L'onboarding non è al momento disponibile: riprova più tardi o scrivi a contatti@developers.italia.it`);
+  }
+  return list;
 }
 
-/** Ricevuta alla PEC dell'ente: nessun link, la decisione spetta ad AgID. */
-export function receiptMail(r: OnboardingRequest) {
-  const lines = [
-    `Gentile ${r.administration},`,
-    `abbiamo ricevuto la richiesta di registrare ${r.codeHostingUrl} come strumento di code hosting della vostra Amministrazione sul portale Developers Italia, per pubblicare il software a riuso (${legalBasis}).`,
-    `La richiesta è stata effettuata dal referente ${r.contactName} ed è ora in verifica da parte di AgID. Riceverete l'esito a questo indirizzo.`,
-    "Se non riconoscete la richiesta, scrivete a contatti@developers.italia.it.",
-  ];
-  return {
-    to: r.pec!,
-    subject: `Developers Italia: richiesta di registrazione ricevuta per ${r.administration}`,
-    text: lines.join("\n\n"),
-    html: mailHtml("Richiesta ricevuta", lines),
-  };
-}
+const expiry = () => new Date(Date.now() + env.onboardingTtlHours() * 3_600_000);
 
 export async function createOnboardingRequest(db: PrismaClient, input: OnboardingInput): Promise<OnboardingRequestDto> {
-  const reviewers = env.onboardingReviewerEmails();
-  if (reviewers.length === 0) {
-    console.error("onboarding: ONBOARDING_REVIEWER_EMAILS non è impostata, la richiesta non può essere verificata");
-    throw new HttpError(503, "Service Unavailable", "L'onboarding non è al momento disponibile: riprova più tardi o scrivi a contatti@developers.italia.it");
-  }
+  const to = reviewers();
 
   const entity = await db.ipaEntity.findFirst({ where: { ipa: { equals: input.ipa.trim(), mode: "insensitive" } } });
   if (!entity) throw new HttpError(422, "Unprocessable Entity", "Codice IPA non trovato in IndicePA");
@@ -143,11 +111,13 @@ export async function createOnboardingRequest(db: PrismaClient, input: Onboardin
     throw new HttpError(409, "Conflict", `L'URL è già registrato ${owner}`);
   }
 
-  const token = newToken();
-  const confirmExpiresAt = new Date(Date.now() + env.onboardingTtlHours() * 3_600_000);
-
-  // Una richiesta ancora in attesa per lo stesso ente e URL viene riusata: nuovo token, nuove email.
   const pending = await db.onboardingRequest.findFirst({ where: { ipa: entity.ipa, codeHostingUrl: url, status: "PENDING" } });
+  if (pending?.reviewApprovedAt) {
+    throw new HttpError(409, "Conflict", "La richiesta è già stata approvata da AgID: per completarla si usa il link inviato alla PEC dell'ente");
+  }
+
+  // Una richiesta ancora da approvare per lo stesso ente e URL viene riusata: nuovo token, nuova email.
+  const token = newToken();
   const request = await db.$transaction(async (tx) => {
     const data = {
       administration: entity.description,
@@ -155,7 +125,7 @@ export async function createOnboardingRequest(db: PrismaClient, input: Onboardin
       contactPhone: input.contactPhone?.trim() || null,
       pec,
       confirmTokenHash: hashToken(token),
-      confirmExpiresAt,
+      confirmExpiresAt: expiry(),
     };
     const r = pending
       ? await tx.onboardingRequest.update({ where: { id: pending.id }, data })
@@ -163,23 +133,19 @@ export async function createOnboardingRequest(db: PrismaClient, input: Onboardin
     if (!pending) {
       await audit(tx, { entityType: "onboarding_requests", entityId: r.id, action: "created", actorType: "REQUESTER", actorId: r.contactName, toStatus: "PENDING" });
     }
-    await audit(tx, { entityType: "onboarding_requests", entityId: r.id, action: "email_sent", data: { to: reviewers, receipt: pec, resent: Boolean(pending) } });
     return r;
   });
 
-  await mailer.send(reviewMail(request, entity, token, reviewers));
-  // La ricevuta è un di più: se non parte, la richiesta resta comunque in verifica.
-  try {
-    await mailer.send(receiptMail(request));
-  } catch (e) {
-    console.error(`onboarding ${request.id}: ricevuta alla PEC non inviata`, e);
-  }
+  const sent = await mailer.send(reviewRequestMail(request, entity, token, to));
+  await audit(db, { entityType: "onboarding_requests", entityId: request.id, action: "email_sent", data: { to, mail: "review_request", resent: Boolean(pending), ...sentData(sent) } });
   return toOnboardingDto(request);
 }
 
-async function byToken(db: PrismaClient, token: string) {
+// --- Revisori di AgID -----------------------------------------------------------------
+
+async function byReviewToken(db: PrismaClient, token: string) {
   const r = await db.onboardingRequest.findUnique({ where: { confirmTokenHash: hashToken(token) }, include: { entity: true } });
-  if (!r || r.status !== "PENDING") throw new HttpError(404, "Not Found", "Richiesta non trovata o già gestita");
+  if (!r || r.status !== "PENDING" || r.reviewApprovedAt) throw new HttpError(404, "Not Found", "Richiesta non trovata o già gestita");
   if (r.confirmExpiresAt && r.confirmExpiresAt <= new Date()) {
     throw new HttpError(410, "Gone", "Il link è scaduto: la richiesta si può ancora decidere dalla dashboard");
   }
@@ -188,7 +154,7 @@ async function byToken(db: PrismaClient, token: string) {
 
 /** Dati che i revisori vedono prima di decidere, dal link nell'email. */
 export async function onboardingByToken(db: PrismaClient, token: string) {
-  const r = await byToken(db, token);
+  const r = await byReviewToken(db, token);
   return {
     administration: r.administration,
     ipa: r.ipa,
@@ -202,104 +168,184 @@ export async function onboardingByToken(db: PrismaClient, token: string) {
     city: r.entity?.city ?? null,
     region: r.entity?.region ?? null,
     createdAt: r.createdAt.toISOString(),
+    /** Dove vanno i messaggi per l'ente: ai revisori da inoltrare, o direttamente alla PEC */
+    delivery: env.onboardingSendToPec() ? "pec" : "forward",
   };
 }
 
 type Actor = Pick<AuditInput, "actorType" | "actorId">;
 
-/** Esito della decisione, con l'eventuale nota dei revisori, alla PEC dell'ente. */
-export function decisionMail(r: OnboardingRequest, decision: "APPROVED" | "REJECTED", note?: string | null) {
-  const approved = decision === "APPROVED";
-  const title = approved ? "Registrazione approvata" : "Registrazione non accolta";
-  const lines = [
-    `Gentile ${r.administration},`,
-    approved
-      ? `la richiesta di registrare ${r.codeHostingUrl} come strumento di code hosting della vostra Amministrazione sul portale Developers Italia è stata approvata.`
-      : `la richiesta di registrare ${r.codeHostingUrl} come strumento di code hosting della vostra Amministrazione sul portale Developers Italia è stata esaminata e non è stata accolta.`,
-    `La richiesta era stata effettuata dal referente ${r.contactName}.`,
-    ...(note ? [`Nota della redazione: ${note}`] : []),
-    approved
-      ? "Lo strumento di code hosting verrà incluso nelle prossime scansioni periodiche del catalogo. Saranno presi in considerazione solo i repository con un file publiccode.yml correttamente compilato."
-      : "Potete inviare una nuova richiesta dal form di onboarding. Per chiarimenti potete scrivere a contatti@developers.italia.it.",
-  ];
-  return {
-    to: r.pec!,
-    ...copies(),
-    subject: `Developers Italia: ${title.toLowerCase()} per ${r.administration}`,
-    text: lines.join("\n\n"),
-    html: mailHtml(title, lines),
-  };
+/** Nel registro: Message-ID (per abbinare le ricevute della PEC), canale e mittente. */
+const sentData = (s: Sent) => ({ messageId: s.messageId, channel: s.channel, from: s.from });
+
+/** Invia il link di conferma all'ente (o ai revisori, da inoltrare) con un token nuovo. */
+async function sendRegistration(db: PrismaClient, request: OnboardingRequest, resent: boolean) {
+  const token = newToken();
+  const registrationExpiresAt = expiry();
+  const updated = await db.onboardingRequest.update({
+    where: { id: request.id },
+    data: { registrationTokenHash: hashToken(token), registrationExpiresAt },
+  });
+  const mail = registrationMail(updated, token, registrationExpiresAt, env.onboardingReviewerEmails());
+  const sent = await mailer.send(mail);
+  await audit(db, {
+    entityType: "onboarding_requests",
+    entityId: request.id,
+    action: "email_sent",
+    data: { to: mail.to, mail: "registration", forwardTo: mail.forwarded ? updated.pec : undefined, resent, ...sentData(sent) },
+  });
+  return updated;
 }
 
 /**
- * Approva o rifiuta. All'approvazione, nella stessa transazione: publisher con
- * alternativeId = IPA creato, oppure aggiornato aggiungendo l'URL ai suoi code hosting.
+ * Decisione dei revisori di AgID. L'approvazione non crea ancora il publisher: sblocca la
+ * conferma dell'ente e gli manda il link. Il rifiuto chiude la richiesta, anche se era già
+ * approvata e l'ente non aveva ancora confermato.
  */
-export async function decideOnboarding(
+export async function reviewOnboarding(
   db: PrismaClient,
   request: OnboardingRequest,
   decision: "APPROVED" | "REJECTED",
   actor: Actor,
   note?: string,
 ): Promise<OnboardingRequestDto> {
+  const approve = decision === "APPROVED";
+  const now = new Date();
+  // Cambio di stato condizionato: due decisioni in parallelo non passano entrambe.
+  const where: Prisma.OnboardingRequestWhereInput = { id: request.id, status: "PENDING", ...(approve && { reviewApprovedAt: null }) };
+  const data: Prisma.OnboardingRequestUpdateManyMutationInput = approve
+    ? { reviewApprovedAt: now, reviewApprovedBy: actor.actorId ?? null, confirmTokenHash: null, confirmExpiresAt: null, reviewerNote: note || null }
+    : {
+        status: "REJECTED",
+        decidedAt: now,
+        confirmTokenHash: null,
+        confirmExpiresAt: null,
+        registrationTokenHash: null,
+        registrationExpiresAt: null,
+        reviewerNote: note || null,
+      };
+
   const updated = await db.$transaction(async (tx) => {
-    // Cambio di stato condizionato: due decisioni in parallelo non passano entrambe.
-    const { count } = await tx.onboardingRequest.updateMany({
-      where: { id: request.id, status: "PENDING" },
-      data: { status: decision, decidedAt: new Date(), confirmTokenHash: null, confirmExpiresAt: null, reviewerNote: note || null },
-    });
-    if (count === 0) throw new HttpError(409, "Conflict", "La richiesta è già stata gestita");
-
-    let publisherId: string | null = null;
-    if (decision === "APPROVED") {
-      const existing = await tx.publisher.findFirst({
-        where: { alternativeId: { equals: request.ipa, mode: "insensitive" } },
-        include: { codeHosting: true },
-      });
-      if (existing) {
-        publisherId = existing.id;
-        if (!existing.codeHosting.some((ch) => ch.url.toLowerCase() === request.codeHostingUrl.toLowerCase())) {
-          await tx.codeHosting.create({ data: { id: randomUUID(), url: request.codeHostingUrl, group: true, publisherId } });
-        }
-        await tx.publisher.update({ where: { id: publisherId }, data: { active: true, ...(request.pec && { email: request.pec }) } });
-        await audit(tx, { entityType: "publishers", entityId: publisherId, action: "code_hosting_added", ...actor, data: { url: request.codeHostingUrl, onboardingRequestId: request.id } });
-      } else {
-        publisherId = randomUUID();
-        await tx.publisher.create({
-          data: { id: publisherId, description: request.administration, alternativeId: request.ipa, email: request.pec, active: true },
-        });
-        await tx.codeHosting.create({ data: { id: randomUUID(), url: request.codeHostingUrl, group: true, publisherId } });
-        await audit(tx, { entityType: "publishers", entityId: publisherId, action: "created", ...actor, data: { onboardingRequestId: request.id } });
-      }
-      await tx.onboardingRequest.update({ where: { id: request.id }, data: { publisherId } });
-    }
-
+    const { count } = await tx.onboardingRequest.updateMany({ where, data });
+    if (count === 0) throw new HttpError(409, "Conflict", approve ? "La richiesta è già stata approvata o chiusa" : "La richiesta è già stata chiusa");
     await audit(tx, {
       entityType: "onboarding_requests",
       entityId: request.id,
-      action: decision === "APPROVED" ? "approved" : "rejected",
+      action: approve ? "review_approved" : "rejected",
       ...actor,
       fromStatus: "PENDING",
-      toStatus: decision,
-      data: { ...(note && { note }), ...(publisherId && { publisherId }) },
+      toStatus: approve ? "PENDING" : "REJECTED",
+      data: { ...(note && { note }), ...(!approve && request.reviewApprovedAt && { afterReviewApproval: true }) },
     });
     return tx.onboardingRequest.findUniqueOrThrow({ where: { id: request.id } });
   });
 
-  // La decisione è già salvata: un errore di invio non la annulla, resta nel log e nel registro.
-  if (updated.pec) {
-    try {
-      await mailer.send(decisionMail(updated, decision, note));
-      await audit(db, { entityType: "onboarding_requests", entityId: updated.id, action: "email_sent", data: { to: updated.pec, decision } });
-    } catch (e) {
-      console.error(`onboarding ${updated.id}: email dell'esito non inviata`, e);
+  // La decisione è già salvata: un errore di invio non la annulla, resta nel log, e il
+  // messaggio per l'ente si può reinviare dalla dashboard.
+  if (!updated.pec) return toOnboardingDto(updated);
+  try {
+    if (approve) {
+      return toOnboardingDto(await sendRegistration(db, updated, false));
     }
+    const mail = rejectionMail(updated, note, env.onboardingReviewerEmails());
+    const sent = await mailer.send(mail);
+    await audit(db, {
+      entityType: "onboarding_requests",
+      entityId: updated.id,
+      action: "email_sent",
+      data: { to: mail.to, mail: "rejection", forwardTo: mail.forwarded ? updated.pec : undefined, ...sentData(sent) },
+    });
+  } catch (e) {
+    console.error(`onboarding ${updated.id}: messaggio per l'ente non inviato`, e);
   }
   return toOnboardingDto(updated);
 }
 
 /** Decisione dei revisori di AgID dal link nell'email (senza login: il token è la prova). */
-export async function decideByToken(db: PrismaClient, token: string, decision: "APPROVED" | "REJECTED", note?: string) {
-  const r = await byToken(db, token);
-  return decideOnboarding(db, r, decision, { actorType: "REVIEWER", actorId: "link nell'email ai revisori" }, note);
+export async function reviewByToken(db: PrismaClient, token: string, decision: "APPROVED" | "REJECTED", note?: string) {
+  const r = await byReviewToken(db, token);
+  return reviewOnboarding(db, r, decision, { actorType: "REVIEWER", actorId: "link nell'email ai revisori" }, note);
+}
+
+/** Dalla dashboard: nuovo link per l'ente, se quello inviato è scaduto o andato perso. */
+export async function resendRegistration(db: PrismaClient, request: OnboardingRequest, actor: Actor) {
+  if (request.status !== "PENDING" || !request.reviewApprovedAt) {
+    throw new HttpError(409, "Conflict", "Il messaggio per l'ente si può reinviare solo per una richiesta approvata da AgID e non ancora confermata");
+  }
+  if (!request.pec) throw new HttpError(409, "Conflict", "La richiesta non ha una PEC");
+  await audit(db, { entityType: "onboarding_requests", entityId: request.id, action: "registration_resent", ...actor });
+  return toOnboardingDto(await sendRegistration(db, request, true));
+}
+
+// --- Ente -----------------------------------------------------------------------------
+
+async function byRegistrationToken(db: PrismaClient, token: string) {
+  const r = await db.onboardingRequest.findUnique({ where: { registrationTokenHash: hashToken(token) } });
+  if (!r || r.status !== "PENDING" || !r.reviewApprovedAt) throw new HttpError(404, "Not Found", "Richiesta non trovata o già completata");
+  if (r.registrationExpiresAt && r.registrationExpiresAt <= new Date()) {
+    throw new HttpError(410, "Gone", "Il link è scaduto: scrivi a contatti@developers.italia.it per riceverne uno nuovo");
+  }
+  return r;
+}
+
+/** Riepilogo che l'ente vede prima di confermare, dal link ricevuto alla PEC. */
+export async function registrationByToken(db: PrismaClient, token: string) {
+  const r = await byRegistrationToken(db, token);
+  return {
+    administration: r.administration,
+    ipa: r.ipa,
+    codeHostingUrl: r.codeHostingUrl,
+    contactName: r.contactName,
+    createdAt: r.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Conferma dell'ente: nella stessa transazione la richiesta diventa APPROVED e il publisher
+ * con alternativeId = IPA viene creato, oppure aggiornato aggiungendo l'URL ai suoi code hosting.
+ */
+export async function confirmRegistration(db: PrismaClient, token: string) {
+  const request = await byRegistrationToken(db, token);
+  const actor: Actor = { actorType: "ADMINISTRATION", actorId: request.pec ?? request.ipa };
+
+  const updated = await db.$transaction(async (tx) => {
+    const { count } = await tx.onboardingRequest.updateMany({
+      where: { id: request.id, status: "PENDING", registrationTokenHash: hashToken(token) },
+      data: { status: "APPROVED", decidedAt: new Date(), registrationTokenHash: null, registrationExpiresAt: null },
+    });
+    if (count === 0) throw new HttpError(409, "Conflict", "La registrazione è già stata completata");
+
+    let publisherId: string;
+    const existing = await tx.publisher.findFirst({
+      where: { alternativeId: { equals: request.ipa, mode: "insensitive" } },
+      include: { codeHosting: true },
+    });
+    if (existing) {
+      publisherId = existing.id;
+      if (!existing.codeHosting.some((ch) => ch.url.toLowerCase() === request.codeHostingUrl.toLowerCase())) {
+        await tx.codeHosting.create({ data: { id: randomUUID(), url: request.codeHostingUrl, group: true, publisherId } });
+      }
+      await tx.publisher.update({ where: { id: publisherId }, data: { active: true, ...(request.pec && { email: request.pec }) } });
+      await audit(tx, { entityType: "publishers", entityId: publisherId, action: "code_hosting_added", ...actor, data: { url: request.codeHostingUrl, onboardingRequestId: request.id } });
+    } else {
+      publisherId = randomUUID();
+      await tx.publisher.create({
+        data: { id: publisherId, description: request.administration, alternativeId: request.ipa, email: request.pec, active: true },
+      });
+      await tx.codeHosting.create({ data: { id: randomUUID(), url: request.codeHostingUrl, group: true, publisherId } });
+      await audit(tx, { entityType: "publishers", entityId: publisherId, action: "created", ...actor, data: { onboardingRequestId: request.id } });
+    }
+
+    await audit(tx, {
+      entityType: "onboarding_requests",
+      entityId: request.id,
+      action: "approved",
+      ...actor,
+      fromStatus: "PENDING",
+      toStatus: "APPROVED",
+      data: { publisherId },
+    });
+    return tx.onboardingRequest.update({ where: { id: request.id }, data: { publisherId } });
+  });
+  return { status: updated.status, administration: updated.administration, codeHostingUrl: updated.codeHostingUrl };
 }

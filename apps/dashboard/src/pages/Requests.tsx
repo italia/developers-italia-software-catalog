@@ -30,11 +30,29 @@ function DecisionButtons({ onApprove, onReject }: { onApprove: () => void; onRej
 
 // --- Onboarding delle PA ---------------------------------------------------------
 
+/** Fase di una richiesta in attesa: prima l'approvazione di AgID, poi la conferma dell'ente. */
+function OnboardingStatus({ row }: { row: OnboardingRequestDto }) {
+  if (row.stage === "AWAITING_REVIEW") return <span className="ita-badge ita-badge-warning">Attesa AgID</span>;
+  if (row.stage === "AWAITING_REGISTRATION") {
+    const title = `Approvata da AgID il ${formatDate(row.reviewApprovedAt!)}${row.registrationExpiresAt ? `; link per l'ente valido fino al ${formatDate(row.registrationExpiresAt)}` : ""}`;
+    return (
+      <span className="ita-badge ita-badge-primary" title={title}>
+        Attesa ente
+      </span>
+    );
+  }
+  return <RequestStatusBadge status={row.status} />;
+}
+
+type OnboardingAction = { row: OnboardingRequestDto; action: "approve" | "reject" | "resend" } | null;
+
 function OnboardingRequests() {
   const { isAdmin } = useAuth();
   const [params, update] = useListParams("");
   const list = useApi<Page<OnboardingRequestDto>>(listPath("onboarding-requests", params));
-  const [decision, setDecision] = useState<Decision<OnboardingRequestDto>>(null);
+  const settings = useApi<{ delivery: "forward" | "pec" }>("/onboarding-requests/settings");
+  const forward = settings.data?.delivery !== "pec";
+  const [decision, setDecision] = useState<OnboardingAction>(null);
   const [note, setNote] = useState("");
 
   const columns = useMemo(() => {
@@ -72,7 +90,7 @@ function OnboardingRequests() {
       },
       { accessor: "contactName", label: "Referente", width: 160, cellRenderer: ({ row }) => <CopyCell value={row.contactName} label="il referente" /> },
       { accessor: "pec", label: "PEC", width: 200, cellRenderer: ({ row }) => <CopyCell value={row.pec} label="la PEC"><span className="truncate">{row.pec ?? "—"}</span></CopyCell> },
-      { accessor: "status", label: "Stato", width: 110, cellRenderer: ({ row }) => <RequestStatusBadge status={row.status} /> },
+      { accessor: "status", label: "Stato", width: 120, cellRenderer: ({ row }) => <OnboardingStatus row={row} /> },
       {
         accessor: "reviewerNote",
         label: "Nota per l'ente",
@@ -97,8 +115,17 @@ function OnboardingRequests() {
         width: 170,
         pinned: "right",
         cellRenderer: ({ row }) =>
-          row.status === "PENDING" ? (
+          row.stage === "AWAITING_REVIEW" ? (
             <DecisionButtons onApprove={() => setDecision({ row, action: "approve" })} onReject={() => setDecision({ row, action: "reject" })} />
+          ) : row.stage === "AWAITING_REGISTRATION" ? (
+            <span className="flex gap-1">
+              <button type="button" className="ita-btn ita-btn-outline ita-btn-primary ita-btn-xs" onClick={() => setDecision({ row, action: "resend" })}>
+                Reinvia
+              </button>
+              <button type="button" className="ita-btn ita-btn-outline ita-btn-danger ita-btn-xs" onClick={() => setDecision({ row, action: "reject" })}>
+                Rifiuta
+              </button>
+            </span>
           ) : (
             <span className="text-sm">{row.decidedAt ? formatDate(row.decidedAt) : "—"}</span>
           ),
@@ -115,8 +142,12 @@ function OnboardingRequests() {
   return (
     <>
       <p className="mb-4">
-        Richieste dal form di onboarding. I revisori di AgID le ricevono per email e le decidono dal link; qui si possono decidere anche dalla
-        dashboard, per esempio se il link è scaduto. L'esito, con l'eventuale nota, viene inviato alla PEC dell'ente.
+        Richieste dal form di onboarding, in due passaggi. Prima <strong>AgID approva</strong>: i revisori ricevono la richiesta per email e la
+        decidono dal link, oppure un ADMIN la decide da qui, per esempio se il link è scaduto. Poi <strong>l'ente conferma</strong> dal link
+        ricevuto alla PEC, e solo allora il code hosting entra nel catalogo.{" "}
+        {forward
+          ? "I messaggi per l'ente (link di conferma o esito negativo) arrivano ai revisori di AgID, che li inoltrano dalla propria PEC."
+          : "I messaggi per l'ente partono direttamente verso la sua PEC."}
       </p>
       <DataTable
         columns={columns}
@@ -131,13 +162,14 @@ function OnboardingRequests() {
       />
       <ConfirmDialog
         open={decision !== null}
-        title={decision?.action === "approve" ? "Approvare la richiesta?" : "Rifiutare la richiesta?"}
-        confirmLabel={decision?.action === "approve" ? "Approva" : "Rifiuta"}
+        title={{ approve: "Approvare la richiesta?", reject: "Rifiutare la richiesta?", resend: "Reinviare il link all'ente?" }[decision?.action ?? "approve"]}
+        confirmLabel={{ approve: "Approva", reject: "Rifiuta", resend: "Reinvia" }[decision?.action ?? "approve"]}
         danger={decision?.action === "reject"}
         onClose={close}
         onConfirm={async () => {
           if (!decision) return;
-          await api("POST", `/onboarding-requests/${decision.row.id}/${decision.action}`, { note: note || undefined });
+          const body = decision.action === "resend" ? undefined : { note: note || undefined };
+          await api("POST", `/onboarding-requests/${decision.row.id}/${decision.action}`, body);
           close();
           list.reload();
         }}
@@ -146,14 +178,20 @@ function OnboardingRequests() {
           <div className="space-y-4">
             <p>
               {decision.action === "approve"
-                ? `${decision.row.codeHostingUrl} verrà aggiunto ai code hosting di ${decision.row.administration} (l'organizzazione viene creata se non esiste).`
-                : `La richiesta di ${decision.row.administration} per ${decision.row.codeHostingUrl} verrà chiusa senza modifiche al catalogo.`}
+                ? `La richiesta viene approvata a nome di AgID, ma ${decision.row.codeHostingUrl} non entra ancora nel catalogo: parte il messaggio con il link con cui ${decision.row.administration} conferma la registrazione.`
+                : decision.action === "resend"
+                  ? `Viene creato un nuovo link di conferma per ${decision.row.administration}; quello inviato prima non vale più.`
+                  : `La richiesta di ${decision.row.administration} per ${decision.row.codeHostingUrl} verrà chiusa senza modifiche al catalogo${decision.row.stage === "AWAITING_REGISTRATION" ? ", e il link già inviato all'ente non varrà più" : ""}.`}
             </p>
-            <TextArea label="Nota per l'ente (facoltativa)" rows={2} value={note} onChange={(e) => setNote(e.target.value)} className="max-w-none" />
+            {decision.action !== "resend" && (
+              <TextArea label="Nota per l'ente (facoltativa)" rows={2} value={note} onChange={(e) => setNote(e.target.value)} className="max-w-none" />
+            )}
             <p className="text-sm">
-              {decision.row.pec
-                ? `L'esito, con la nota, viene inviato alla PEC ${decision.row.pec}.`
-                : "La richiesta non ha una PEC (importata da onboarding-italia): l'esito non viene inviato."}
+              {!decision.row.pec
+                ? "La richiesta non ha una PEC (importata da onboarding-italia): all'ente non viene inviato nulla."
+                : forward
+                  ? `Il messaggio per l'ente arriva ai revisori di AgID, da inoltrare alla PEC ${decision.row.pec}.`
+                  : `Il messaggio parte direttamente verso la PEC ${decision.row.pec}.`}
             </p>
           </div>
         )}

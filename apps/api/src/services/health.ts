@@ -1,6 +1,6 @@
 import type { JobRun, PrismaClient } from "@sw-catalog/db";
 import { type HealthCheckDto, type HealthDto, type HealthLevel, type JobName, OPENSEARCH_INDEX_ALIAS } from "@sw-catalog/shared";
-import { mailer } from "../lib/mailer.ts";
+import { mailer, pecConfig } from "../lib/mailer.ts";
 import { opensearchFetch } from "../lib/opensearch.ts";
 import { lastRuns, lastSuccessfulRuns, toJobRunDto } from "./job-runs.ts";
 
@@ -70,6 +70,7 @@ export async function getHealth(db: PrismaClient, refresh = false): Promise<Heal
     run("ipa-sync", "Sync IndicePA", () => ipaCheck(db, last.get("ipa-sync") ?? null, lastOk.get("ipa-sync") ?? null)),
     run("github-issues", "Issue GitHub", async () => jobCheck(JOBS["github-issues"], last.get("github-issues") ?? null, lastOk.get("github-issues") ?? null)),
     run("smtp", "Email (SMTP)", smtpCheck),
+    run("pec", "PEC", pecCheck),
     run("github", "API di GitHub", () => githubCheck(last.get("crawler") ?? null, lastOk.get("crawler") ?? null)),
   ]);
   const value: HealthDto = { level: worst(checks.map((c) => c.level)), checkedAt: new Date().toISOString(), checks };
@@ -312,6 +313,27 @@ async function smtpCheck(): Promise<Check> {
     return { level: "warn", summary: "Le email, tranne i magic link, vanno a EMAIL_OVERRIDE_RECIPIENT", details };
   }
   return { level: "ok", summary: "Il server risponde", details };
+}
+
+/**
+ * Casella PEC dei messaggi diretti all'ente. Serve solo con ONBOARDING_SEND_TO_PEC=true:
+ * acceso senza casella configurata, i link di conferma non partirebbero.
+ */
+async function pecCheck(): Promise<Check> {
+  const config = pecConfig();
+  const direct = process.env.ONBOARDING_SEND_TO_PEC === "true";
+  if (!config) {
+    return direct
+      ? { level: "error", summary: "ONBOARDING_SEND_TO_PEC=true ma PEC_SMTP_HOST non è impostata: i messaggi per l'ente non partono", details: [] }
+      : { level: "ok", summary: "Non usata: i messaggi per l'ente passano dai revisori di AgID", details: [] };
+  }
+  const server = await mailer.verify("pec");
+  const details = [
+    { label: "Server", value: server },
+    { label: "Mittente", value: config.from || "—" },
+    { label: "Messaggi per l'ente", value: direct ? "direttamente alla PEC" : "ai revisori di AgID (flag spento)" },
+  ];
+  return { level: "ok", summary: direct ? "La casella PEC risponde" : "La casella PEC risponde, ma non è usata (ONBOARDING_SEND_TO_PEC spento)", details };
 }
 
 const AUTH_LABELS: Record<string, string> = { app: "GitHub App", token: "token", anonymous: "nessuna (60 richieste/ora)" };

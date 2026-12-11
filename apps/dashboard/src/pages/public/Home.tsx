@@ -8,12 +8,14 @@ import { api, type IpaEntityDto, type OnboardingRequestDto } from "../../lib/api
 const steps = [
   ["Cerca l'ente", "Scegli la tua amministrazione dall'anagrafica IndicePA e la PEC a cui inviare le comunicazioni."],
   ["Indica il code hosting", "L'URL dell'organizzazione su GitHub, GitLab o Bitbucket che ospita i repository dell'ente."],
-  ["Verifica di AgID", "AgID verifica la richiesta e invia l'esito alla PEC dell'ente: solo se approvata il code hosting entra nel catalogo."],
+  ["Verifica di AgID", "AgID verifica che la richiesta venga davvero dall'ente e che il code hosting gli appartenga."],
+  ["Conferma dalla PEC", "Se la richiesta è approvata, la PEC dell'ente riceve il link per completare la registrazione: da lì il code hosting entra nel catalogo."],
 ] as const;
 
 /**
  * Home pubblica: onboarding delle PA, flusso standard (sostituisce onboarding.developers.italia.it).
- * La richiesta viene verificata dai revisori di AgID; l'ente riceve alla PEC una ricevuta e poi l'esito.
+ * La richiesta viene verificata dai revisori di AgID; se la approvano, la PEC dell'ente riceve il
+ * link per confermare la registrazione (vedi apps/api/src/services/onboarding.ts).
  */
 export function Home() {
   const [entity, setEntity] = useState<IpaEntityDto | null>(null);
@@ -71,7 +73,7 @@ export function Home() {
         </div>
       </section>
 
-      <ol className="grid gap-4 md:grid-cols-3">
+      <ol className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {steps.map(([title, text], i) => (
           <li key={title} className="ita-card ita-card-borderless rounded-box bg-base-200 p-5">
             <p className="mb-1 text-sm font-semibold text-primary">Passo {i + 1}</p>
@@ -93,7 +95,8 @@ export function Home() {
             </p>
             <p>
               La richiesta di registrare <strong>{sent.codeHostingUrl}</strong> per {sent.administration} è in verifica da parte di AgID.
-              Abbiamo inviato una ricevuta a <strong>{sent.pec}</strong>; allo stesso indirizzo arriverà l'esito.
+              Se viene approvata, entro qualche giorno arriverà a <strong>{sent.pec}</strong> il messaggio con il link per completare la
+              registrazione.
             </p>
             <button type="button" className="ita-btn ita-btn-outline ita-btn-primary ita-btn-xs mt-4" onClick={() => setSent(null)}>
               Nuova richiesta
@@ -114,7 +117,7 @@ export function Home() {
                 required
                 value={pec}
                 onChange={(e) => setPec(e.target.value)}
-                hint="Le PEC pubblicate dall'ente in IndicePA: riceve la ricevuta della richiesta e l'esito della verifica."
+                hint="Le PEC pubblicate dall'ente in IndicePA: riceve il link per completare la registrazione dopo la verifica di AgID."
                 className="max-w-none"
               >
                 <option value="">— scegli —</option>

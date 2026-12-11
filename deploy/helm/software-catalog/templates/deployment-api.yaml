@@ -58,6 +58,8 @@ spec:
               value: {{ .onboardingReviewerEmails | quote }}
             - name: ONBOARDING_CONFIRM_TTL_HOURS
               value: {{ .onboardingConfirmTtlHours | quote }}
+            - name: ONBOARDING_SEND_TO_PEC
+              value: {{ .onboardingSendToPec | default false | quote }}
             {{- with .emailOnboardingCc }}
             - name: EMAIL_ONBOARDING_CC
               value: {{ . | quote }}
@@ -76,12 +78,25 @@ spec:
             - name: SMTP_USERNAME
               value: {{ . | quote }}
             {{- end }}
+            {{- with .pec.host }}
+            - name: PEC_SMTP_HOST
+              value: {{ . | quote }}
+            - name: PEC_SMTP_PORT
+              value: {{ $.Values.config.pec.port | quote }}
+            - name: PEC_SMTP_SECURE
+              value: {{ $.Values.config.pec.secure | quote }}
+            - name: PEC_SMTP_USERNAME
+              value: {{ $.Values.config.pec.username | quote }}
+            - name: PEC_FROM
+              value: {{ $.Values.config.pec.from | quote }}
+            {{- end }}
             {{- with .trustProxy }}
             - name: TRUST_PROXY
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
             {{- include "sc.secretEnv" (dict "ctx" . "name" "SMTP_PASSWORD" "key" "SMTP_PASSWORD" "optional" true) | nindent 12 }}
+            {{- include "sc.secretEnv" (dict "ctx" . "name" "PEC_SMTP_PASSWORD" "key" "PEC_SMTP_PASSWORD" "optional" true) | nindent 12 }}
             {{- include "sc.secretEnv" (dict "ctx" . "name" "GITHUB_TOKEN" "key" "GITHUB_TOKEN" "optional" true) | nindent 12 }}
             {{- include "sc.opensearchEnv" (dict "ctx" . "user" .Values.opensearch.apiUser "key" "OPENSEARCH_API_PASS") | nindent 12 }}
             {{- include "sc.commonEnv" . | nindent 12 }}

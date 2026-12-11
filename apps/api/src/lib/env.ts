@@ -14,10 +14,15 @@ export const env = {
   adminEmails: () => list("DASHBOARD_ADMIN_EMAILS"),
   magicLinkTtlMinutes: () => Number(process.env.MAGIC_LINK_TTL_MINUTES ?? 15),
   sessionTtlHours: () => Number(process.env.SESSION_TTL_HOURS ?? 8),
-  /** Validità del link inviato ai revisori di AgID (30 giorni se non impostata) */
+  /** Validità dei link dell'onboarding, per i revisori di AgID e per l'ente (30 giorni se non impostata) */
   onboardingTtlHours: () => Number(process.env.ONBOARDING_CONFIRM_TTL_HOURS ?? 720),
   /** Revisori di AgID che ricevono le richieste di onboarding e decidono */
   onboardingReviewerEmails: () => list("ONBOARDING_REVIEWER_EMAILS"),
+  /**
+   * Messaggi per l'ente (link di conferma, esito negativo) direttamente alla sua PEC.
+   * Spento (default): vanno ai revisori di AgID, da inoltrare alla PEC dell'ente.
+   */
+  onboardingSendToPec: () => process.env.ONBOARDING_SEND_TO_PEC === "true",
 };
 
 /**
