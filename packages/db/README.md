@@ -101,7 +101,7 @@ Nell'API Go non c'era modo di sapere quale publisher avesse pubblicato un softwa
 | `logs` | Log del crawler, legati a un'entità con `entity_type`/`entity_id` (es. un software) |
 | `webhooks`, `events` | Iscrizioni ai webhook e storico degli eventi che li fanno partire |
 | `ipa_entities` | Anagrafica degli enti da IndicePA (codice IPA, sito, PEC, codice fiscale) |
-| `onboarding_requests` | Richieste di onboarding delle PA |
+| `onboarding_requests` | Richieste di onboarding delle PA, comprese quelle importate da onboarding-italia (`legacy_id`) |
 | `third_party_requests` | Richieste di software di terze parti, dal form o da issue GitHub |
 | `audit_events` | Storico dei passaggi delle richieste e delle operazioni fatte dalla dashboard |
 | `vocabularies`, `vocabulary_terms` | Liste editoriali del catalogo (misure e beneficiari PNRR): chiave, etichette it/en, ordine, attiva. Seed con `bun run db:seed:vocabularies`, poi gestite dalla dashboard |
@@ -120,4 +120,15 @@ Dalla radice del monorepo (il `.env` della radice viene letto da `prisma.config.
 | `bun run db:validate` | Valida lo schema |
 | `bun run db:import [--only publishers\|software] [--limit N]` | Importa i dati di produzione |
 | `bun run db:sync-publishers [--dry-run] [--force] [--verbose]` | Sincronizza `publisher_id` con publisher e code hosting (vedi sopra) |
+| `bun run db:import:onboarding [--dry-run] [--verbose]` | Importa le richieste di onboarding-italia (vedi sotto) |
 | `bun run db:studio` | Prisma Studio nel compose locale: http://localhost:5555 |
+
+## Migrazione da onboarding-italia
+
+`bun run db:import:onboarding` copia le richieste di onboarding-italia (tabella `RepositoryRequest` del suo database) in `onboarding_requests`. Il database di origine si legge in sola lettura da `ONBOARDING_DATABASE_URL`. Lo script si può rilanciare fino al cutover, finché onboarding-italia è in uso; le regole sono in `src/onboarding-import.ts`, con i test.
+
+- **Ordine**: prima `bun run ipa:sync`, perché il codice IPA è una chiave esterna verso `ipa_entities` (il confronto ignora maiuscole e spazi), e un `db:import` recente, per collegare i publisher. Le richieste di enti che non sono più in IndicePA vengono saltate e riportate.
+- **Campi**: `id` → `legacy_id`, `nomeReferente` → `contact_name`, `amministrazione` → `administration`, `url` → `code_hosting_url` (normalizzato come nel form nuovo), date originali. `ONBOARDED` diventa `APPROVED`, con `decided_at` = `onboardedCompletedAt`; per `REJECTED`, che non salvava una data, `decided_at` è l'ultimo aggiornamento. PEC, telefono e flusso non erano salvati e restano `NULL`.
+- **Publisher**: quello con `alternative_id` uguale al codice IPA, altrimenti quello che ha l'URL tra i code hosting. Un publisher già collegato non viene cambiato.
+- **Cronologia**: eventi sintetici in `audit_events` (`created`, poi `approved` o `rejected` alla data della decisione), con `data.imported = "onboarding-italia"` e il `legacyId`.
+- **Rilanci**: una richiesta già importata si aggiorna se onboarding-italia l'ha cambiata (per esempio, una richiesta in attesa poi registrata). Se invece l'ha già presa in carico il sistema nuovo (PEC, token, approvazione di AgID, eventi non importati), resta com'è, e un esito diverso viene segnalato nel riepilogo.
