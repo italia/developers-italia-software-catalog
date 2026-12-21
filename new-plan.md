@@ -500,7 +500,9 @@ Obiettivo: un server [MCP](https://modelcontextprotocol.io) che permetta a un as
 - [x] **Esempio con un modello** (`apps/mcp/examples/openrouter-agent.ts`, `bun run mcp:openrouter`): assistente su OpenRouter che usa il server MCP su stdio o HTTP, con il prompt guidato facoltativo; ciclo provato con un modello finto (3 test) e dalla riga di comando contro un OpenRouter finto e l'API locale
 - [ ] Valutazione con un modello: le stesse richieste date a un assistente con il server MCP, per misurare la scelta degli argomenti e la rosa finale (chiamate a pagamento: da preventivare)
 - [x] `/v2/search` in `openapi/v2/openapi.yaml`, con gli schemi `SearchResult`, `SearchHit`, `SearchFacet`, `Problem`
-- [ ] Servizio remoto (Fase 7): container, rate limit, log anonimi delle ricerche (utili anche per capire cosa cercano le PA), pagina di documentazione su come aggiungerlo a un client MCP
+- [x] Servizio remoto: container e Deployment nel chart, `/mcp` sull'host del catalogo (test e produzione), rate limit per IP
+- [x] Guida per chi lo usa (`apps/mcp/GUIDA.md`, 21 dicembre 2026): collegamento a Claude, Claude Code, VS Code, Cursor, Gemini CLI e altri client, esempi di richieste, prompt guidato, limiti
+- [ ] Log anonimi delle ricerche (utili anche per capire cosa cercano le PA); la guida pubblicata anche su developers.italia.it
 
 ### Fase 7: Infrastruttura completa
 - [ ] Dockerfile per api, crawler, indexer, catalog-website e dashboard (immagine `oven/bun`); profilo compose `apps`; healthcheck; migration all'avvio dell'API; seed facoltativo

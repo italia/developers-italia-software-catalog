@@ -2,6 +2,8 @@
 
 Server [MCP](https://modelcontextprotocol.io) del Catalogo del software a riuso e open source della PA: permette a un assistente (Claude, altri client MCP) di **trovare software a riuso a partire da un ambito o da un bisogno** espresso in linguaggio naturale, e di approfondire i candidati.
 
+**Per chi lo usa:** [GUIDA.md](GUIDA.md), come collegarlo al proprio assistente e cosa chiedere. Questo README è per chi lo sviluppa.
+
 In sola lettura. Parla solo con l'API v2 del catalogo (`API_BASEURL`), mai direttamente con OpenSearch o con il database (decisione D18 del piano).
 
 ## Strumenti
@@ -68,7 +70,7 @@ Claude Desktop (`claude_desktop_config.json`):
 }
 ```
 
-Servizio remoto (quando ci sarà, Fase 7): l'URL `…/mcp` del trasporto HTTP.
+Servizio pubblico: `https://catalogo.developers.italia.it/mcp` (test: `https://catalogo-test.developers.italia.it/mcp`), pubblicato dal chart Helm sull'host del catalogo. Come collegarlo a Claude, Claude Code, VS Code, Cursor e altri client, con esempi di richieste e limiti: [GUIDA.md](GUIDA.md).
 
 ## Provarlo a mano: MCP Inspector
 
