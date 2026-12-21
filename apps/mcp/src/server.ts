@@ -118,7 +118,9 @@ export async function administrationsData(api: CatalogApi, query: string, softwa
   if (administrations.length > 0) return administrations;
 
   // Nessuna amministrazione nel catalogo: quelle di IndicePA, che non pubblicano software qui
-  const entities = looksLikeIpa ? [await api.ipaEntity(query.toLowerCase())].filter((e) => e !== null) : (await api.ipaEntities(query, 5)).data;
+  // Anche un nome di una parola sola ("Bergamo") ha la forma di un codice: se non lo è, si cerca per nome
+  const exact = looksLikeIpa ? await api.ipaEntity(query.toLowerCase()) : null;
+  const entities = exact ? [exact] : (await api.ipaEntities(query, 5)).data;
   return entities.map((e) => ({
     name: e.description,
     ipa: e.ipa,
@@ -387,7 +389,9 @@ export function createServer(api: CatalogApi) {
       mimeType: "application/json",
     },
     async (uri, { ipa }) => {
-      const [admin] = await administrationsData(api, decodeURIComponent(String(ipa)), 10);
+      const code = decodeURIComponent(String(ipa)).toLowerCase();
+      // La ricerca ripiega sui nomi simili: qui vale solo il codice esatto
+      const admin = (await administrationsData(api, code, 10)).find((a) => a.ipa?.toLowerCase() === code);
       if (!admin) throw new Error(`Amministrazione non trovata: ${ipa}`);
       return json(uri, admin);
     },

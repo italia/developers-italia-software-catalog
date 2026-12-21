@@ -134,6 +134,17 @@ describe("server MCP del catalogo", () => {
     ]);
   });
 
+  test("find_administration: un nome di una parola sola non è scambiato per un codice IPA", async () => {
+    const client = await connect();
+    const d = data(await client.callTool({ name: "find_administration", arguments: { query: "Bagnolo" } }));
+    expect(d.administrations.map((a: { ipa: string }) => a.ipa)).toEqual(["c_a569"]);
+  });
+
+  test("la risorsa di un'amministrazione vale solo per il codice IPA esatto", async () => {
+    const client = await connect();
+    await expect(client.readResource({ uri: "catalog://administrations/c_a56" })).rejects.toThrow("Amministrazione non trovata");
+  });
+
   test("vocabolari: ambiti e categorie dalla libreria con i conteggi, misure PNRR dall'API", async () => {
     const client = await connect();
     const scopes = data(await client.callTool({ name: "list_scopes" })).scopes;
