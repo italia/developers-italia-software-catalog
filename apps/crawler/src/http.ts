@@ -40,11 +40,15 @@ export async function fetchWithRetry(url: string, opts: FetchOptions = {}): Prom
   }
 }
 
-function rateLimitWait(res: Response): number | null {
+export function rateLimitWait(res: Response): number | null {
   if (res.status !== 403 && res.status !== 429) return null;
 
   const retryAfter = res.headers.get("retry-after");
-  if (retryAfter) return Number(retryAfter) * 1000;
+  if (retryAfter) {
+    // Secondi oppure una data HTTP (RFC 9110); se non è leggibile vale il backoff normale
+    const ms = /^\s*\d+\s*$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+    if (!Number.isNaN(ms)) return Math.max(ms, 0);
+  }
 
   if (res.headers.get("x-ratelimit-remaining") === "0") {
     const reset = Number(res.headers.get("x-ratelimit-reset")) * 1000;

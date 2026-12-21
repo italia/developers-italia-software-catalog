@@ -1,5 +1,5 @@
 import { fetchWithRetry, getJson } from "../http.ts";
-import type { Emit, Publisher, Scanner } from "../types.ts";
+import { PubliccodeNotFoundError, type Emit, type Publisher, type Scanner } from "../types.ts";
 
 interface BbRepo {
   slug: string;
@@ -10,17 +10,21 @@ interface BbRepo {
 
 const API = "https://api.bitbucket.org/2.0";
 
-/** GET e non HEAD: l'endpoint `src` di Bitbucket non risponde alle HEAD. */
-async function hasPubliccode(owner: string, slug: string, ref: string): Promise<boolean> {
+/**
+ * Solo un 404 vuol dire che il file manca: rate limit, 403 e 5xx sono errori da segnalare.
+ * GET e non HEAD: l'endpoint `src` di Bitbucket non risponde alle HEAD.
+ */
+async function checkPubliccode(owner: string, slug: string, ref: string): Promise<void> {
   const res = await fetchWithRetry(`${API}/repositories/${owner}/${slug}/src/${encodeURIComponent(ref)}/publiccode.yml`);
   await res.body?.cancel();
-  return res.ok;
+  if (res.status === 404) throw new PubliccodeNotFoundError(`${owner}/${slug}`);
+  if (!res.ok) throw new Error(`[${owner}/${slug}] publiccode.yml non leggibile (HTTP ${res.status})`);
 }
 
 async function emitRepo(owner: string, repo: BbRepo, foundUrl: string | null, publisher: Publisher, emit: Emit) {
   const branch = repo.mainbranch?.name;
   if (repo.is_private || !branch) return;
-  if (!(await hasPubliccode(owner, repo.slug, branch))) return;
+  await checkPubliccode(owner, repo.slug, branch);
 
   const canonicalUrl = `https://bitbucket.org/${owner}/${repo.slug}.git`;
   await emit({
@@ -43,7 +47,13 @@ export const bitbucket: Scanner = {
     while (next) {
       const { status, data }: { status: number; data: { values: BbRepo[]; next?: string } | null } = await getJson(next);
       if (!data) throw new Error(`impossibile elencare i repository di ${url} (HTTP ${status})`);
-      for (const repo of data.values) await emitRepo(owner, repo, null, publisher, emit);
+      for (const repo of data.values) {
+        try {
+          await emitRepo(owner, repo, null, publisher, emit);
+        } catch (e) {
+          if (!(e instanceof PubliccodeNotFoundError)) console.error(`https://bitbucket.org/${repo.full_name}: ${(e as Error).message}`);
+        }
+      }
       next = data.next ?? null;
     }
   },
