@@ -32,15 +32,20 @@ type Source = {
 };
 
 const LANGS = ["it", "en"];
-const SEARCH_FIELDS = [
-  "publiccode.name^3",
-  "publiccode.description.*.localisedName^3",
-  "publiccode.description.*.genericName^2",
-  "publiccode.description.*.shortDescription^2",
-  "publiccode.description.*.longDescription",
-  "publiccode.description.*.features",
-  "publisher.name",
+const TEXT_FIELDS: [string, number][] = [
+  ["publiccode.name", 3],
+  ["publiccode.description.*.localisedName", 3],
+  ["publiccode.description.*.genericName", 2],
+  ["publiccode.description.*.shortDescription", 2],
+  ["publiccode.description.*.longDescription", 1],
+  ["publiccode.description.*.features", 1],
 ];
+// Ogni campo di testo due volte: con l'analisi standard (le parole come sono scritte) e nel
+// sotto-campo `.stem` dell'indexer (radici delle parole in italiano e in inglese, sinonimi e
+// sigle in italiano: protocollazione → protocollo, SUAP ↔ sportello unico attività produttive).
+// Le descrizioni in altre lingue non hanno `.stem`: OpenSearch ignora i campi che non trova.
+const boost = (f: string, b: number) => (b === 1 ? f : `${f}^${b}`);
+export const SEARCH_FIELDS = [...TEXT_FIELDS.flatMap(([f, b]) => [boost(f, b), boost(`${f}.stem`, b)]), "publisher.name"];
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -110,7 +115,18 @@ export function buildQuery(p: SearchParams) {
 
   if (p.q) {
     must.push({
-      multi_match: { query: p.q, fields: SEARCH_FIELDS, type: "best_fields", tie_breaker: 0.3, fuzziness: "AUTO", operator: "or", minimum_should_match: "2<-25%" },
+      multi_match: {
+        query: p.q,
+        fields: SEARCH_FIELDS,
+        type: "best_fields",
+        tie_breaker: 0.3,
+        fuzziness: "AUTO",
+        operator: "or",
+        minimum_should_match: "2<-25%",
+        // Un sinonimo di più parole vale come le sue parole, anche non vicine: nell'indice le
+        // parole vuote ("sportello unico per le attività…") lasciano dei buchi tra le posizioni
+        auto_generate_synonyms_phrase_query: false,
+      },
     });
   }
   if (p.scopes?.length) filter.push({ terms: { "publiccode.intendedAudience.scope": p.scopes } });

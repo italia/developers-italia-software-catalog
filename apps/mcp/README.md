@@ -211,6 +211,17 @@ Senza stato: un server e un trasporto per richiesta, solo `POST /mcp` (`GET` e `
 
 `bun run mcp:eval` (dalla radice, con l'API avviata; `--json` per il dettaglio, `--min-pass 80` per fallire sotto una soglia): i casi di [`eval/cases.json`](eval/cases.json) sono richieste reali di PA (protocollo, SUAP, whistleblowing, siti comunali, pagoPA, cartella clinica, qualità dell'aria, biblioteche, appuntamenti, segnalazioni, firma, PNRR…), ciascuna con la chiamata a `search_software` che un buon assistente farebbe e i software che una risposta giusta deve includere (per nome e codice IPA, non per id). Per ogni caso: superato se almeno `minHits` attesi sono nei primi `k`, recall@k, posizione del primo atteso (MRR). Alcuni casi sono **varianti** della stessa richiesta con parole diverse, per vedere dove la ricerca è fragile.
 
-Misura iniziale (10 novembre 2026, DB locale importato dalla produzione): **16/16 casi superati, recall media 0,85, MRR 0,93**. Punti deboli: le formulazioni diverse (`protocollazione` non trova DocWay e ADOC2, la sigla `SUAP` non trova VBG, `segnalazione illeciti` non trova GlobaLeaks), da migliorare con sinonimi e sigle nella ricerca.
+Misura iniziale (10 novembre 2026, DB locale importato dalla produzione): **16/16 casi superati, recall media 0,85, MRR 0,93**. Punti deboli: le formulazioni diverse (`protocollazione` non trova DocWay e ADOC2, la sigla `SUAP` non trova VBG, `segnalazione illeciti` non trova GlobaLeaks).
+
+Con radici delle parole e sinonimi (21 dicembre 2026, stesso DB): **16/16, recall media 0,92, MRR 0,92**. `SUAP` e `segnalazione illeciti` trovano tutti i software attesi; `protocollazione documenti` trova PiTre e SIBAR, ma mette prima due piccoli client che contengono proprio quella parola. Restano fuori SBNWeb-Open per "catalogo biblioteca OPAC" (si descrive come LMS) e un software su tre per "qualità aria" della Regione Piemonte (quarto, con k=3).
+
+### Sinonimi e radici delle parole
+
+`/v2/search` cerca ogni campo di testo due volte: com'è scritto e nel sotto-campo `.stem` che crea l'indexer ([`apps/indexer/src/mappings.ts`](../indexer/src/mappings.ts)). Nel sotto-campo:
+
+- le parole sono ridotte alla radice italiana (o inglese, per le descrizioni in inglese): `protocollazione`, `protocollo` e `protocolli` diventano `protocoll`; senza parole vuote, apostrofi e accenti;
+- la domanda si espande con i sinonimi e le sigle di [`apps/indexer/src/synonyms.ts`](../indexer/src/synonyms.ts): `SUAP` ↔ `sportello unico attività produttive`, `whistleblowing` ↔ `segnalazione illeciti`, `SPID`, `ANPR`, `GIS`/`WebGIS`, `open data`/`dati aperti`…
+
+Il campo principale non cambia, quindi la ricerca del catalogo pubblico (che interroga OpenSearch direttamente, con `phrase_prefix`) resta com'era. Per aggiungere un sinonimo: una riga in `synonyms.ts` (le regole sono nel commento del file), poi `bun run index` e `bun run mcp:eval`. Sigle che hanno più significati vanno evitate: `pagopa, pago pa`, per esempio, aggiungeva alla domanda la parola `pa` e portava in cima software come PA Webinar.
 
 Valuta lo strato di ricerca, deterministico e gratuito; non valuta come un modello sceglie gli argomenti o usa il prompt, che richiederebbe chiamate a pagamento (prossimo passo, sulle stesse richieste).

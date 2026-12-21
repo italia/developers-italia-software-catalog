@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildQuery, declaredIpa, toHit } from "./search.ts";
+import { buildQuery, declaredIpa, SEARCH_FIELDS, toHit } from "./search.ts";
 
 const base = { page: 1, size: 10 };
 
@@ -10,6 +10,15 @@ describe("ricerca: query OpenSearch", () => {
     expect(q.query.bool.must[0]).toMatchObject({ multi_match: { query: "protocollo informatico", minimum_should_match: "2<-25%" } });
     expect(q.query.bool.filter).toContainEqual({ terms: { "publiccode.intendedAudience.scope": ["government", "local-authorities"] } });
     expect(q.query.bool.filter).toContainEqual({ terms: { "publiccode.categories": ["document-management"] } });
+  });
+
+  test("ogni campo di testo anche nel sotto-campo .stem, sinonimi senza frase", () => {
+    expect(SEARCH_FIELDS).toContain("publiccode.name^3");
+    expect(SEARCH_FIELDS).toContain("publiccode.name.stem^3");
+    expect(SEARCH_FIELDS).toContain("publiccode.description.*.longDescription");
+    expect(SEARCH_FIELDS).toContain("publiccode.description.*.longDescription.stem");
+    const q = buildQuery({ ...base, q: "SUAP" });
+    expect(q.query.bool.must[0]).toMatchObject({ multi_match: { fields: SEARCH_FIELDS, auto_generate_synonyms_phrase_query: false } });
   });
 
   test("senza testo: i più recenti; paginazione", () => {
