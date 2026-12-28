@@ -9,7 +9,7 @@
     "test": "bun test --pass-with-no-tests"
   },
   "dependencies": {
-    "@sw-catalog/shared": "workspace:*",
-    "yaml": "^2.9.1"
+    "@sw-catalog/publiccode-validator": "workspace:*",
+    "@sw-catalog/shared": "workspace:*"
   }
 }

@@ -1,6 +1,6 @@
 import path from "node:path";
+import { parsePubliccodeYaml } from "@sw-catalog/publiccode-validator";
 import type { PublisherDto, SoftwareDto } from "@sw-catalog/shared";
-import { parse } from "yaml";
 
 // Documenti dell'indice, nella stessa forma prodotta da scripts/get-software.js e
 // scripts/get-publishers.js di developers.italia.it, più i campi nuovi (vitalityScore,
@@ -45,7 +45,7 @@ export interface SoftwareDoc {
 export function softwareDoc(s: SoftwareDto): SoftwareDoc | null {
   let publiccode: Publiccode;
   try {
-    const doc = parse(s.publiccodeYml);
+    const doc = parsePubliccodeYaml(s.publiccodeYml);
     if (!doc || typeof doc !== "object") return null;
     publiccode = doc as Publiccode;
   } catch {

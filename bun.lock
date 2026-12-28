@@ -90,8 +90,8 @@
     "apps/indexer": {
       "name": "@sw-catalog/indexer",
       "dependencies": {
+        "@sw-catalog/publiccode-validator": "workspace:*",
         "@sw-catalog/shared": "workspace:*",
-        "yaml": "^2.9.1",
       },
     },
     "apps/mcp": {
@@ -101,9 +101,9 @@
       },
       "dependencies": {
         "@modelcontextprotocol/sdk": "^1.32.2",
+        "@sw-catalog/publiccode-validator": "workspace:*",
         "@sw-catalog/shared": "workspace:*",
         "publiccode-schema": "^0.3.1",
-        "yaml": "^2.9.1",
         "zod": "^4.6.7",
       },
     },

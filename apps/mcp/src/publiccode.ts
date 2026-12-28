@@ -1,5 +1,5 @@
+import { parsePubliccodeYaml } from "@sw-catalog/publiccode-validator";
 import { valueLabel, vocabulary } from "publiccode-schema";
-import { parse } from "yaml";
 
 // Lettura del publiccode.yml per get_software, e i vocabolari dello standard
 // (ambiti e categorie, con le etichette in italiano) da publiccode-schema.
@@ -48,7 +48,7 @@ function description(pc: Data) {
 export function summarizePubliccode(yml: string) {
   let pc: Data;
   try {
-    const doc = parse(yml);
+    const doc = parsePubliccodeYaml(yml);
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
     pc = doc as Data;
   } catch {
