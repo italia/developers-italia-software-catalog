@@ -116,7 +116,7 @@ function buildSort(sortBy: string) {
 function buildSearchFields() {
   return [
     'publiccode.name^3',
-    `publiccode.description.${LANG}.localizedName^3`,
+    `publiccode.description.${LANG}.localisedName^3`,
     `publiccode.description.${LANG}.shortDescription^2`,
     `publiccode.description.${LANG}.longDescription`,
     `publiccode.description.${LANG}.features`,
@@ -158,7 +158,8 @@ export async function searchCatalogue(
       { exists: { field: 'publiccode.organisation.uri' } },
       { exists: { field: 'publiccode.IT.riuso.codiceIPA' } },
       { exists: { field: 'publiccode.it.riuso.codiceIPA' } },
-      { match: { 'publiccode.indendedAudience.unsupportedCountries': 'IT' } }
+      // I codici dei paesi sono scritti sia in minuscolo sia in maiuscolo nei publiccode.yml.
+      { terms: { 'publiccode.intendedAudience.unsupportedCountries': ['it', 'IT'] } }
     );
   }
 

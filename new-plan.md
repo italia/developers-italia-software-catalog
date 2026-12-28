@@ -372,7 +372,7 @@ Sostituisce `get-software.js`, `get-publishers.js` e il passo `_bulk` del Makefi
   - **accessibilità verificata**: WCAG 2.1 AA e linee guida di design AgID; ogni gruppo di filtri come `fieldset` con `legend`; navigazione completa da tastiera, focus visibile e gestito all'apertura e alla chiusura del pannello; controllo con axe o pa11y e una prova con un lettore di schermo (NVDA o VoiceOver)
   - **stessi parametri nell'URL** di oggi, così i link già condivisi a una ricerca filtrata continuano a funzionare (anche dopo il redirect da `/`)
   - conteggi per valore dai risultati di `/v2/search` (già restituisce i conteggi per ambito e categoria), per mostrare solo i valori che danno risultati
-- [ ] Correggere **B3** (`indendedAudience`) e **B4** (`localizedName`)
+- [x] Correggere **B3** (`indendedAudience`) e **B4** (`localizedName`)
 - [ ] Ordinamento e badge per vitalità, appena la Fase 2 indicizza `vitalityScore`
 - [ ] **Sezione Pubbliche Amministrazioni** (come `/pa` del vecchio sito), con la stessa impostazione della home: una vetrina e una ricerca separate:
   - **vetrina dei publisher** (`/pa`, o una sezione della home che rimanda lì): enti con più software pubblicati, enti entrati da poco nel catalogo o con software pubblicati di recente, enti i cui software sono più adottati (stesso segnale della home, da definire), ingressi per tipologia di ente e per regione
@@ -556,8 +556,8 @@ Obiettivo: un server [MCP](https://modelcontextprotocol.io) che permetta a un as
 | S6 | Variabile di override delle email che autorizza anche l'accesso; risposta che rivela gli indirizzi ammessi | Fase 6, accesso con magic link |
 | B1 | `vitalityScore` mai indicizzato (verificato in produzione: l'ordinamento dà errore) | ✅ mapping in Fase 2 (l'ordinamento funziona); valori dalla vitalità in Fase 4 |
 | B2 | ~~Documenti orfani nell'indice~~: non è un problema, Searchyll ricrea l'indice ogni notte | — (l'indexer nuovo crea anch'esso un indice per giro) |
-| B3 | Refuso `indendedAudience` | Fase 5 |
-| B4 | Refuso `localizedName` | Fase 5 |
+| B3 | Refuso `indendedAudience` | ✅ Fase 5 |
+| B4 | Refuso `localizedName` | ✅ Fase 5 |
 | B5 | Refuso `ammninistrazioni` | Non si porta: sostituito dalla sezione PA (Fase 5) |
 | B6 | Link all'OAS rinominato | Avvisare i maintainer del sito / `_data/apis.yml` |
 | B7 | Indice misto pagine/software | Fase 2, mappings dedicati |

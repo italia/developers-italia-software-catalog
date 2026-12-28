@@ -19,5 +19,7 @@
     "types": []
   },
   "include": ["src"],
+  // I test girano con bun e usano i suoi tipi, che qui non sono caricati.
+  "exclude": ["src/**/*.test.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }
